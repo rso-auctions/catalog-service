@@ -80,6 +80,35 @@ Container image (JVM):
 docker build -f src/main/docker/Dockerfile.jvm -t catalog-service .
 ```
 
+## Kubernetes (Helm)
+
+The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yaml` holds the defaults,
+`values-dev.yaml` (local kind cluster) and `values-prod.yaml` (AKS) what differs per environment.
+
+| Resource | Content |
+| --- | --- |
+| Deployment | the service, with startup, liveness and readiness probes on `/catalog/q/health/*`; replicas spread over nodes |
+| Service | `ClusterIP` on port 8080; with release name `catalog-service` it is reachable in its namespace as `catalog-service` |
+| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, log levels, JVM heap share) |
+| PodDisruptionBudget | only with more than one replica: a node drain takes down at most one replica at a time |
+
+`values.schema.json` validates the values (e.g. tenant ids follow the same rule as in the service), and
+`image.tag` is required, so a deployment never falls back to an unknown image.
+
+The database password is not part of the chart: it comes from an existing Secret (`catalog-db`, key `password`).
+The database itself (the `catalog-db` service) is deployed from the `platform` repository.
+
+Local deployment to a kind cluster named `rso` (database and Secret must already exist in namespace `rso`):
+
+```shell
+kind create cluster --name rso
+./mvnw package -DskipTests
+docker build -f src/main/docker/Dockerfile.jvm -t ghcr.io/rso-auctions/catalog-service:dev .
+kind load docker-image ghcr.io/rso-auctions/catalog-service:dev --name rso
+helm upgrade --install catalog-service helm/catalog-service -f helm/catalog-service/values-dev.yaml \
+  --kube-context kind-rso -n rso --create-namespace
+```
+
 ## Configuration
 
 Configuration lives in `src/main/resources/application.properties`. Runtime properties can be overridden

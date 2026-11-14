@@ -15,6 +15,11 @@ class HealthEndpointTest {
   }
 
   @Test
+  void startupIsUp() {
+    given().when().get("/q/health/started").then().statusCode(200).body("status", is("UP"));
+  }
+
+  @Test
   void readinessIsUp() {
     given().when().get("/q/health/ready").then().statusCode(200).body("status", is("UP"));
   }
