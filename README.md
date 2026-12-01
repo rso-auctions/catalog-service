@@ -156,7 +156,7 @@ several runs wait, only the newest is kept, so the latest commit wins.
 | --- | --- |
 | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | organization variables (not secrets: they are identifiers) |
 | resource group, cluster, namespace | `env` at the top of `ci.yml` |
-| trust between GitHub and Azure | federated credentials on `github-deployer` for subject `repo:rso-auctions/catalog-service:environment:prod`, also in the ID-based form `repo:rso-auctions@346349661/catalog-service@1455813886:environment:prod` |
+| trust between GitHub and Azure | federated credential `catalog-service-prod` on `github-deployer`, subject `repo:rso-auctions@346349661/catalog-service@1455813886:environment:prod` (GitHub's ID-based form: organization and repository with their numeric ids) |
 
 ## Configuration
 
