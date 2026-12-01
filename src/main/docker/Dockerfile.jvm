@@ -7,20 +7,14 @@
 #
 # Then, build the image with:
 #
-# docker build -f src/main/docker/Dockerfile.jvm -t quarkus/catalog-service-jvm .
+# docker build -f src/main/docker/Dockerfile.jvm -t catalog-service .
 #
-# Then run the container using:
-#
-# docker run -i --rm -p 8080:8080 quarkus/catalog-service-jvm
+# CI builds the same image and pushes it to ghcr.io/rso-auctions/catalog-service (see .github/workflows/ci.yml).
 #
 # If you want to include the debug port into your docker image
 # you will have to expose the debug port (default 5005 being the default) like this :  EXPOSE 8080 5005.
 # Additionally you will have to set -e JAVA_DEBUG=true and -e JAVA_DEBUG_PORT=*:5005
 # when running the container
-#
-# Then run the container using :
-#
-# docker run -i --rm -p 8080:8080 quarkus/catalog-service-jvm
 #
 # This image uses the `run-java.sh` script to run the application.
 # This scripts computes the command line to execute your Java application, and

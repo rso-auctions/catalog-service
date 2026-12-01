@@ -73,7 +73,23 @@ startup. Until every pod has restarted, old pods answer `TENANT_UNKNOWN` for the
 GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) runs the same `verify` on every push to `dev` and `main`
 and on pull requests into `dev` and `main`; it can also be started by hand.
 
-Container image (JVM):
+## Container image
+
+After a green build on `dev` or `main` (a push or a manual run; never on pull requests), CI packs the tested
+application into a JVM image and pushes it to GitHub Container Registry, `ghcr.io/rso-auctions/catalog-service`:
+
+| Tag | When |
+| --- | --- |
+| full commit SHA, e.g. `b3b70d3…` | every push; immutable, this is what gets deployed |
+| `latest` | pushes to `main` only |
+
+The push uses the workflow's own `GITHUB_TOKEN` (`packages: write`), so no personal token is stored.
+
+The cluster pulls the image without an image pull secret, which needs a public package. GHCR creates a new package
+as private even for a public repository, so after the first push it is made public once by hand: package page →
+Package settings → Change visibility → Public.
+
+Building the image locally:
 
 ```shell
 ./mvnw package

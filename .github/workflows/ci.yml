@@ -1,5 +1,7 @@
 # Continuous integration: build and run all tests on every push to dev/main and on pull requests into them.
 # Tests use Quarkus Dev Services, which start PostgreSQL in Docker (available on GitHub-hosted Ubuntu runners).
+# After a green build on a push (not on pull requests), the tested application is packed into a container image
+# and pushed to GitHub Container Registry.
 name: CI
 
 on:
@@ -11,6 +13,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -36,6 +41,16 @@ jobs:
       - name: Build and test
         run: ./mvnw -B -ntp verify
 
+      # The image job packs exactly these tested bytes instead of building the application a second time.
+      - name: Upload application
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: actions/upload-artifact@v7
+        with:
+          name: quarkus-app
+          path: target/quarkus-app/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7
@@ -46,3 +61,74 @@ jobs:
             target/failsafe-reports/
           if-no-files-found: ignore
           retention-days: 7
+
+  image:
+    name: Build and push image
+    needs: build
+    # Only dev and main publish images, also when the workflow is started by hand.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io with GITHUB_TOKEN, no personal access token needed
+    # For the deploy job: it deploys image:tag, pinned by digest if needed, without rebuilding the names.
+    outputs:
+      image: ${{ env.IMAGE }}
+      tag: ${{ github.sha }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download application
+        uses: actions/download-artifact@v8
+        with:
+          name: quarkus-app
+          path: target/quarkus-app
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Tags: the full commit SHA (immutable, what Helm deploys) and, on main only, latest.
+      # Labels include org.opencontainers.image.source, which links the package to this repository.
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: . # local checkout plus the downloaded application, not the Git context
+          file: src/main/docker/Dockerfile.jvm
+          platforms: linux/amd64 # AKS nodes are x86_64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "### Image pushed"
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
