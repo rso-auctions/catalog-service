@@ -112,18 +112,51 @@ The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yam
 `image.tag` is required, so a deployment never falls back to an unknown image.
 
 The database password is not part of the chart: it comes from an existing Secret (`catalog-db`, key `password`).
-The database itself (the `catalog-db` service) is deployed from the `platform` repository.
+The database itself (the `catalog-db` service and Secret) is deployed from the
+[`platform`](https://github.com/rso-auctions/platform) repository.
 
-Local deployment to a kind cluster named `rso` (database and Secret must already exist in namespace `rso`):
+Local deployment to a kind cluster named `rso`:
 
 ```shell
 kind create cluster --name rso
+# database: in the platform repository
+helm upgrade --install catalog-db helm/postgres -f values/catalog-db.yaml --kube-context kind-rso -n rso --create-namespace --wait
+# service: here
 ./mvnw package -DskipTests
 docker build -f src/main/docker/Dockerfile.jvm -t ghcr.io/rso-auctions/catalog-service:dev .
 kind load docker-image ghcr.io/rso-auctions/catalog-service:dev --name rso
 helm upgrade --install catalog-service helm/catalog-service -f helm/catalog-service/values-dev.yaml \
-  --kube-context kind-rso -n rso --create-namespace
+  --kube-context kind-rso -n rso
 ```
+
+## Continuous delivery to AKS
+
+Every push to `main` (and a manual run of the CI workflow on `main`) deploys the new image to the AKS cluster
+`rso-cluster`, namespace `rso`, after the build and image jobs succeed. The `deploy` job in
+[`ci.yml`](.github/workflows/ci.yml):
+
+1. logs in to Azure with GitHub OIDC: the managed identity `github-deployer` trusts tokens of this repository's
+   `prod` environment only, so no Azure password or kubeconfig is stored in GitHub;
+2. checks that the cluster is running. The cluster is stopped most of the time to save credits; then the job skips
+   the deployment with a warning and stays green (GitHub still lists it as a deployment to `prod`). After starting
+   the cluster, open that run and use *Re-run jobs → deploy*: it deploys the already built image. A manual run of the
+   CI workflow on `main` (Actions → CI → Run workflow) also works, but builds and tests again;
+3. fetches the cluster credentials. The identity has the *Azure Kubernetes Service Cluster User Role*, but the
+   cluster uses Kubernetes RBAC with local accounts (no Entra ID), so these credentials are a cluster-admin
+   certificate: whoever can run this job controls the whole cluster. That is why the `prod` environment accepts only
+   the `main` branch (Settings → Environments → prod → Deployment branches);
+4. checks that the `catalog-db` Secret exists, i.e. that the database from `platform` is installed;
+5. runs `helm upgrade --install` with `values-prod.yaml` and `image.tag` set to the commit SHA, waits until the new
+   pods are ready and rolls back to the previous release if they are not within 6 minutes.
+
+Deployments never run in parallel: a newer run on `main` waits for the running one instead of cancelling it. If
+several runs wait, only the newest is kept, so the latest commit wins.
+
+| Setting | Where |
+| --- | --- |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | organization variables (not secrets: they are identifiers) |
+| resource group, cluster, namespace | `env` at the top of `ci.yml` |
+| trust between GitHub and Azure | federated credentials on `github-deployer` for subject `repo:rso-auctions/catalog-service:environment:prod`, also in the ID-based form `repo:rso-auctions@346349661/catalog-service@1455813886:environment:prod` |
 
 ## Configuration
 
@@ -162,5 +195,5 @@ src/test            Tests
 
 ## Branching strategy
 
-- `main`: production; every merge deploys to the AKS cluster.
+- `main`: production; every merge deploys to the AKS cluster (when it is running, see above).
 - `dev`: day-to-day development; merged into `main` at milestones.
