@@ -41,6 +41,9 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # gRPC server (CatalogService), called by auction-service inside the cluster.
+            - name: grpc
+              containerPort: 9000
           envFrom:
             - configMapRef:
                 name: {{ include "catalog-service.fullname" . }}

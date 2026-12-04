@@ -1,0 +1,19 @@
+# Headless Service for gRPC clients. gRPC keeps one long-lived HTTP/2 connection, so through the ClusterIP Service
+# a client would send every call to the one pod it connected to first. Resolving this name returns the addresses of
+# all ready pods instead, and the client spreads its calls over them
+# (target dns:///<name>:<grpcPort>, load-balancing-policy round_robin).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "catalog-service.fullname" . }}-headless
+  labels:
+    {{- include "catalog-service.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "catalog-service.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: grpc
+      port: {{ .Values.service.grpcPort }}
+      targetPort: grpc
+      appProtocol: kubernetes.io/h2c

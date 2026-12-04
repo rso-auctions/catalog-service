@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261204-1" author="rso-auctions">
+        <comment>Items that sellers list and moderators review; auction-service reads them over gRPC</comment>
+        <createTable tableName="items">
+            <column name="id" type="uuid">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <!-- Keycloak user id (sub claim) of the seller. -->
+            <column name="seller_id" type="varchar(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="title" type="varchar(200)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="description" type="varchar(4000)"/>
+            <column name="category_id" type="uuid">
+                <constraints nullable="false" foreignKeyName="fk_items_category"
+                             referencedTableName="categories" referencedColumnNames="id"/>
+            </column>
+            <column name="status" type="varchar(24)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="thumbnail_url" type="varchar(1024)"/>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <sql>
+            alter table items add constraint ck_items_status
+                check (status in ('DRAFT', 'PENDING_REVIEW', 'APPROVED', 'REJECTED', 'IN_AUCTION', 'SOLD'));
+        </sql>
+        <createIndex tableName="items" indexName="ix_items_category_id">
+            <column name="category_id"/>
+        </createIndex>
+        <createIndex tableName="items" indexName="ix_items_seller_id">
+            <column name="seller_id"/>
+        </createIndex>
+        <!-- Needed because of the <sql> above; dropping the table also drops its constraints and indexes. -->
+        <rollback>
+            <dropTable tableName="items"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

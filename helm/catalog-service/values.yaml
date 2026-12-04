@@ -14,6 +14,8 @@ imagePullSecrets: []
 service:
   type: ClusterIP
   port: 8080
+  # gRPC, also on the headless Service <release>-headless, which clients use for round robin over the pods.
+  grpcPort: 9000
 
 # Application configuration, rendered into a ConfigMap and passed to the container as environment variables.
 # Quarkus maps them to properties (RSO_TENANTS_IDS -> rso.tenants.ids).

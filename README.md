@@ -7,18 +7,29 @@ Microservice of the [RSO Auctions](https://github.com/rso-auctions) platform. It
 photos and listing moderation. Other services reach it via REST and GraphQL (frontend), gRPC (auction-service)
 and NATS JetStream events.
 
-> Status: walking skeleton. Categories are read from PostgreSQL; other domain features come next.
+> Status: walking skeleton. Categories are read from PostgreSQL and auction-service can read items over gRPC; the
+> item API, photos and moderation come next.
 
 ## Tech stack
 
 - Java 25, Quarkus 3.40 (LTS)
 - PostgreSQL, Liquibase migrations, Hibernate ORM with Panache, MapStruct
+- gRPC (Quarkus gRPC), contracts from [rso-auctions/contracts](https://github.com/rso-auctions/contracts)
 - Maven (wrapper included)
 
 ## Requirements
 
 - JDK 25
 - Docker: in dev and test mode Quarkus Dev Services starts PostgreSQL automatically
+- A GitHub token in `GITHUB_TOKEN` for the `contracts` artifact from GitHub Packages, which requires one even for
+  public packages. With the GitHub CLI (once: `gh auth refresh -h github.com -s read:packages`):
+
+  ```shell
+  export GITHUB_TOKEN=$(gh auth token)
+  ```
+
+  `.mvn/maven.config` makes Maven use [`.mvn/settings.xml`](.mvn/settings.xml) instead of `~/.m2/settings.xml`, and
+  a remote repository filter (`.mvn/rrf`) asks GitHub Packages only for `si.fri.rso.auctions` artifacts.
 
 ## Running locally
 
@@ -32,7 +43,7 @@ The service starts on <http://localhost:8081/catalog>. Useful endpoints:
 | --- | --- |
 | `GET /catalog/api/v1/categories` | All categories of the tenant |
 | `/catalog/q/health/live` | Liveness probe |
-| `/catalog/q/health/ready` | Readiness probe |
+| `/catalog/q/health/ready` | Readiness probe (database and gRPC server) |
 | `/catalog/q/openapi` | OpenAPI document |
 | `/catalog/q/swagger-ui` | Swagger UI |
 | `/catalog/q/dev-ui` | Quarkus Dev UI (dev mode only) |
@@ -42,6 +53,33 @@ API requests (`/catalog/api/...`) must name the tenant in the `X-Tenant-Id` head
 ```shell
 curl -H 'X-Tenant-Id: avto' http://localhost:8081/catalog/api/v1/categories
 ```
+
+## gRPC
+
+catalog-service serves `rso.auctions.catalog.v1.CatalogService` (contract in
+[contracts](https://github.com/rso-auctions/contracts/blob/main/src/main/proto/rso/auctions/catalog/v1/catalog_service.proto))
+on its own plain-text HTTP/2 port, **9000** (a random free port in tests). Only auction-service calls it, inside the cluster;
+the API gateway does not expose it.
+
+| RPC | Purpose |
+| --- | --- |
+| `GetItemForAuction` | Owner, title, category, status and thumbnail of an item, checked by auction-service before it schedules an auction |
+
+- **Tenant:** the `x-tenant-id` metadata header, validated by `TenantGrpcInterceptor` (the gRPC counterpart of
+  `TenantRequestFilter`). It is registered on the tenant services only, so the standard gRPC health service works
+  without a tenant.
+- **Errors:** `INVALID_ARGUMENT` for a missing or unknown tenant or an `item_id` that is not a UUID, `NOT_FOUND` if
+  the tenant has no such item, `UNAVAILABLE` if the database cannot be reached (the one status worth retrying) and
+  `INTERNAL` with a generic message for anything else. `GrpcExceptionHandlerProvider` maps the exceptions for all
+  gRPC services and logs unexpected ones; class names and SQL never reach the client.
+- **Health:** the standard `grpc.health.v1.Health` service, without a tenant.
+- **Load balancing:** a gRPC client keeps one HTTP/2 connection, so through the normal Service all its calls would
+  go to one pod. Clients therefore use the headless Service `catalog-service-headless`, which resolves to all ready
+  pods, with round robin: target `dns:///catalog-service-headless:9000` and load-balancing policy `round_robin`
+  (Quarkus client: `host=catalog-service-headless`, `port=9000`, `load-balancing-policy=round_robin`; the default
+  name resolver is DNS). New pods are found when the client re-resolves the name, at the latest
+  after a connection drops.
+- The handler is blocking (Hibernate ORM) and runs on a worker thread; it sets the tenant with `TenantScope`.
 
 ## Multitenancy
 
@@ -104,7 +142,8 @@ The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yam
 | Resource | Content |
 | --- | --- |
 | Deployment | the service, with startup, liveness and readiness probes on `/catalog/q/health/*`; replicas spread over nodes |
-| Service | `ClusterIP` on port 8080; with release name `catalog-service` it is reachable in its namespace as `catalog-service` |
+| Service | `ClusterIP` with HTTP on 8080 and gRPC on 9000; with release name `catalog-service` it is reachable in its namespace as `catalog-service` |
+| Service `-headless` | headless (no cluster IP), gRPC on 9000 only: `catalog-service-headless` resolves to the pods, for client-side load balancing of gRPC (see [gRPC](#grpc)) |
 | ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, log levels, JVM heap share) |
 | PodDisruptionBudget | only with more than one replica: a node drain takes down at most one replica at a time |
 
@@ -174,12 +213,13 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.hibernate-orm.multitenant` | Multitenancy strategy | `SCHEMA` | build time |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/catalog` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
+| `quarkus.grpc.server.port` | gRPC port | `9000` (random in tests) | runtime |
 
 ## Project structure
 
 ```
 src/main/java/si/fri/rso/auctions/catalog
-├── api            REST and GraphQL resources (inbound adapters), OpenAPI specs in api/specs
+├── api            REST, GraphQL and gRPC (api/grpc) inbound adapters, OpenAPI specs in api/specs
 ├── lib/dto        API data transfer objects
 ├── service        Business logic (interfaces + impl)
 ├── persistence    Entities and repositories
