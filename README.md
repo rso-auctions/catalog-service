@@ -76,9 +76,10 @@ the API gateway does not expose it.
 - **Load balancing:** a gRPC client keeps one HTTP/2 connection, so through the normal Service all its calls would
   go to one pod. Clients therefore use the headless Service `catalog-service-headless`, which resolves to all ready
   pods, with round robin: target `dns:///catalog-service-headless:9000` and load-balancing policy `round_robin`
-  (Quarkus client: `host=catalog-service-headless`, `port=9000`, `load-balancing-policy=round_robin`; the default
-  name resolver is DNS). New pods are found when the client re-resolves the name, at the latest
-  after a connection drops.
+  (auction-service uses SmallRye Stork with DNS discovery of the fully qualified name
+  `catalog-service-headless.rso.svc.cluster.local`). Clients look up the pods again when a connection closes, so the
+  server closes every connection after at most 60 s (`rso.grpc.server.max-connection-age`, running calls get 30 s
+  more, `GrpcConnectionAgeCustomizer`): after a scale-out, new pods get calls within about a minute.
 - The handler is blocking (Hibernate ORM) and runs on a worker thread; it sets the tenant with `TenantScope`.
 
 ## Multitenancy
@@ -214,6 +215,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/catalog` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
 | `quarkus.grpc.server.port` | gRPC port | `9000` (random in tests) | runtime |
+| `rso.grpc.server.max-connection-age` | gRPC connections are closed after this age, so clients find new pods | `60s` | runtime |
 
 ## Project structure
 
