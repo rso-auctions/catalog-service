@@ -54,6 +54,9 @@ API requests (`/catalog/api/...`) must name the tenant in the `X-Tenant-Id` head
 curl -H 'X-Tenant-Id: avto' http://localhost:8081/catalog/api/v1/categories
 ```
 
+Endpoints that need a signed-in user check the token against the Keycloak of Docker Compose (platform repository,
+`compose/`), on `http://localhost:8180`; without it running, the public endpoints still work.
+
 ## gRPC
 
 catalog-service serves `rso.auctions.catalog.v1.CatalogService` (contract in
@@ -98,10 +101,55 @@ Each tenant (auction house) has its own PostgreSQL schema, `tenant_<id>`, in the
 
 **Trust model.** The service trusts `X-Tenant-Id`. In the cluster the API gateway must *overwrite* it from the
 request host (Envoy Gateway `requestHeaderModifier.set`, not `add`), and only the gateway may reach the pods
-(NetworkPolicy). A check against the `tenant` claim of the Keycloak token comes in a later step.
+(NetworkPolicy, not in place yet). A signed-in user must also belong to that tenant (see [Security](#security)).
 
 **Adding a tenant** means adding its id to `rso.tenants.ids` and a rolling restart; the schema is created on
 startup. Until every pod has restarted, old pods answer `TENANT_UNKNOWN` for the new tenant.
+
+## Security
+
+The service checks the access tokens that Keycloak issues for the web app (realm `rso-auctions`, client
+`auction-web`), sent as `Authorization: Bearer <token>`. It reads the realm's signing keys from Keycloak and then
+checks every token locally: signature, expiry (10 s tolerance for clock differences), issuer and audience
+(`rso-api`, the client's audience mapper). It fetches the keys again when a token names a key it does not know yet
+(Keycloak rotated them), and it never asks Keycloak's introspection endpoint: a bearer value that is not a signed JWT
+is simply `401`.
+
+| Rule | Where | Answer |
+| --- | --- | --- |
+| Reading (categories, approved items) is public, without a token or with a valid one | no annotation | `401` for an invalid or expired token, also here |
+| Writing needs a role (`seller`, `moderator`, …, the realm roles in `realm_access.roles`) | `@RolesAllowed` with constants from `security/Roles` | `401` without a valid token, `403` without the role |
+| A signed-in user acts only in their own tenant: the token's `tenant` claim must equal `X-Tenant-Id` | `TenantClaimFilter`, on every request with a token | `403` `TENANT_MISMATCH` |
+
+The `tenant` claim comes from a user attribute that only Keycloak administrators can set, so a user cannot move
+themselves into another auction house; the gateway sets `X-Tenant-Id` from the host. Together they stop a user of one
+house from using their token on another house's host. The OpenAPI document declares the bearer scheme, and
+operations with `@RolesAllowed` reference it.
+
+**Order of the checks:** the token is checked first (proactive authentication, before the request reaches the REST
+layer), then `@RolesAllowed`, then the JAX-RS filters `TenantRequestFilter` (`X-Tenant-Id`) and `TenantClaimFilter`.
+So a protected endpoint called without a token answers `401` even when the tenant header is missing too; every
+check still has to pass.
+
+**gRPC is not covered.** The gRPC server (port 9000, `GetItemForAuction`) takes no token: only auction-service calls
+it, from inside the cluster, and the Service is not routed by the gateway. It relies on the network for that; the
+NetworkPolicies that would allow only auction-service's pods are not in place yet (the AKS cluster has no network
+policy engine, see the platform repository).
+
+**Where Keycloak is:** `QUARKUS_OIDC_AUTH_SERVER_URL`, the realm URL as the pod reaches it
+(`http://keycloak:8080/auth/realms/rso-auctions` in the cluster, Helm `config.oidc.authServerUrl`). Keycloak tells the
+service the issuer its tokens carry. As long as Keycloak has no fixed public address (kind, and AKS until the
+domain), it tells its in-cluster URL instead of the gateway address the browser used, so the expected issuer is set
+explicitly (`config.oidc.issuer`, env `QUARKUS_OIDC_TOKEN_ISSUER`; `values-dev.yaml` sets the kind gateway's).
+
+If Keycloak cannot be reached at startup, the service starts anyway: anonymous requests work, every request with a
+token answers `401` (public reads too), and the service connects to Keycloak again on the next request with a
+token.
+
+**Tests** sign their own tokens: `support/TestTokenKeys` makes a key pair for each test run (no key is stored in the
+repository) and gives the service its public key; `support/TestTokens` builds Keycloak-shaped tokens and changes
+one part at a time (role, tenant, audience, issuer, expiry). `SecurityTest` covers the rules above against
+test-only endpoints.
 
 ## Tests and build
 
@@ -145,7 +193,7 @@ The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yam
 | Deployment | the service, with startup, liveness and readiness probes on `/catalog/q/health/*`; replicas spread over nodes |
 | Service | `ClusterIP` with HTTP on 8080 and gRPC on 9000; with release name `catalog-service` it is reachable in its namespace as `catalog-service` |
 | Service `-headless` | headless (no cluster IP), gRPC on 9000 only: `catalog-service-headless` resolves to the pods, for client-side load balancing of gRPC (see [gRPC](#grpc)) |
-| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, log levels, JVM heap share) |
+| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, Keycloak realm URL and issuer, log levels, JVM heap share) |
 | PodDisruptionBudget | only with more than one replica: a node drain takes down at most one replica at a time |
 
 `values.schema.json` validates the values (e.g. tenant ids follow the same rule as in the service), and
@@ -215,6 +263,9 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/catalog` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
 | `quarkus.grpc.server.port` | gRPC port | `9000` (random in tests) | runtime |
+| `quarkus.oidc.auth-server-url` | Keycloak realm URL for checking tokens, env `QUARKUS_OIDC_AUTH_SERVER_URL` | none in prod, startup fails without it (Compose's Keycloak `http://localhost:8180/...` in dev) | runtime |
+| `quarkus.oidc.token.issuer` | Expected `iss` of the tokens, when it differs from what Keycloak announces, env `QUARKUS_OIDC_TOKEN_ISSUER` | as announced by Keycloak (`http://auctions.localhost:8000/...` in dev) | runtime |
+| `quarkus.oidc.token.audience` | Required `aud` of the tokens | `rso-api` | runtime |
 | `rso.grpc.server.max-connection-age` | gRPC connections are closed after this age, so clients find new pods | `60s` | runtime |
 
 ## Project structure
@@ -229,6 +280,7 @@ src/main/java/si/fri/rso/auctions/catalog
 ├── integrations   Clients for external systems (Azure AI Vision, Blob Storage)
 ├── events         NATS JetStream producers and consumers
 ├── exceptions     Domain exceptions and their HTTP mappers
+├── security       Roles and the tenant check of signed-in users
 └── tenancy        Tenant resolution, schema per tenant, migrations per tenant
 src/main/resources  Configuration; Liquibase migrations in db/changelog
 src/main/docker     Dockerfile

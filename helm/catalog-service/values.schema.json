@@ -27,7 +27,7 @@
     },
     "config": {
       "type": "object",
-      "required": ["tenants", "datasource", "logLevel", "appLogLevel"],
+      "required": ["tenants", "datasource", "oidc", "logLevel", "appLogLevel"],
       "properties": {
         "tenants": {
           "description": "Comma-separated tenant ids, same rule as TenantsConfig in the service; empty only in the base values.",
@@ -40,6 +40,23 @@
           "properties": {
             "jdbcUrl": { "type": "string", "pattern": "^$|^jdbc:postgresql://" },
             "username": { "type": "string", "minLength": 1 }
+          }
+        },
+        "oidc": {
+          "type": "object",
+          "required": ["authServerUrl", "issuer"],
+          "additionalProperties": false,
+          "properties": {
+            "authServerUrl": {
+              "description": "Realm URL of Keycloak, reachable from the pod.",
+              "type": "string",
+              "pattern": "^https?://[^/]+/.+$"
+            },
+            "issuer": {
+              "description": "Expected iss of the tokens; empty: as announced by Keycloak at authServerUrl.",
+              "type": "string",
+              "pattern": "^$|^https?://[^/]+/.+$"
+            }
           }
         },
         "logLevel": { "enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"] },

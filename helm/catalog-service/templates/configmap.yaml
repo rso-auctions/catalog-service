@@ -8,6 +8,10 @@ data:
   RSO_TENANTS_IDS: {{ required "config.tenants is required" .Values.config.tenants | quote }}
   QUARKUS_DATASOURCE_JDBC_URL: {{ required "config.datasource.jdbcUrl is required" .Values.config.datasource.jdbcUrl | quote }}
   QUARKUS_DATASOURCE_USERNAME: {{ .Values.config.datasource.username | quote }}
+  QUARKUS_OIDC_AUTH_SERVER_URL: {{ required "config.oidc.authServerUrl is required" .Values.config.oidc.authServerUrl | quote }}
+  {{- with .Values.config.oidc.issuer }}
+  QUARKUS_OIDC_TOKEN_ISSUER: {{ . | quote }}
+  {{- end }}
   QUARKUS_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
   # quarkus.log.category."si.fri.rso".level
   QUARKUS_LOG_CATEGORY__SI_FRI_RSO__LEVEL: {{ .Values.config.appLogLevel | quote }}

@@ -25,6 +25,14 @@ config:
   datasource:
     jdbcUrl: ""
     username: catalog
+  # Keycloak, realm rso-auctions: the service reads the realm's keys there to check access tokens.
+  oidc:
+    # Realm URL inside the cluster (Keycloak's Service in the same namespace).
+    authServerUrl: http://keycloak:8080/auth/realms/rso-auctions
+    # Issuer (iss) of the tokens, only when it differs from what Keycloak announces at authServerUrl. Keycloak without
+    # a fixed public address (hostname empty) announces its in-cluster URL, while the browser's tokens carry the
+    # gateway's address; with a public address set in Keycloak, leave this empty.
+    issuer: ""
   # Root log level, and the level of this service's own packages (si.fri.rso).
   logLevel: INFO
   appLogLevel: INFO

@@ -1,0 +1,53 @@
+package si.fri.rso.auctions.catalog.security;
+
+import io.quarkus.security.identity.SecurityIdentity;
+import jakarta.annotation.Priority;
+import jakarta.ws.rs.Priorities;
+import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.container.ContainerRequestFilter;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.ext.Provider;
+import org.eclipse.microprofile.jwt.JsonWebToken;
+import si.fri.rso.auctions.catalog.lib.dto.ErrorResponse;
+import si.fri.rso.auctions.catalog.tenancy.TenantContext;
+import si.fri.rso.auctions.catalog.tenancy.TenantRequestFilter;
+
+/**
+ * A signed-in user acts only in their own tenant: the {@code tenant} claim of the access token (a Keycloak user
+ * attribute that only administrators set) must equal the request's tenant, which the gateway sets from the host.
+ * Without this check a user of one auction house could call another one's host with their token. Anonymous requests
+ * pass; endpoints that need a user say so with {@code @RolesAllowed}.
+ *
+ * <p>Runs after {@link TenantRequestFilter}, so the request's tenant is known and valid here.
+ */
+@Provider
+@Priority(Priorities.AUTHORIZATION)
+public class TenantClaimFilter implements ContainerRequestFilter {
+
+  public static final String TENANT_CLAIM = "tenant";
+
+  private final SecurityIdentity identity;
+  private final TenantContext tenantContext;
+
+  public TenantClaimFilter(SecurityIdentity identity, TenantContext tenantContext) {
+    this.identity = identity;
+    this.tenantContext = tenantContext;
+  }
+
+  @Override
+  public void filter(ContainerRequestContext request) {
+    if (identity.isAnonymous()) {
+      return;
+    }
+    String claimed =
+        identity.getPrincipal() instanceof JsonWebToken token ? token.getClaim(TENANT_CLAIM) : null;
+    if (claimed == null || !claimed.equals(tenantContext.getTenantId().orElse(null))) {
+      request.abortWith(
+          Response.status(Response.Status.FORBIDDEN)
+              .type(MediaType.APPLICATION_JSON)
+              .entity(new ErrorResponse("TENANT_MISMATCH", "The user does not belong to this tenant."))
+              .build());
+    }
+  }
+}
