@@ -10,5 +10,15 @@ public enum ItemState {
   APPROVED,
   REJECTED,
   IN_AUCTION,
-  SOLD
+  SOLD;
+
+  /** Whether the seller may still change or delete the item. */
+  public boolean isEditableBySeller() {
+    return this == DRAFT || this == REJECTED;
+  }
+
+  /** Whether everyone may see the item; drafts and items under review are seen only by the seller and moderators. */
+  public boolean isPublic() {
+    return this == APPROVED || this == IN_AUCTION || this == SOLD;
+  }
 }

@@ -42,6 +42,7 @@ The service starts on <http://localhost:8081/catalog>. Useful endpoints:
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /catalog/api/v1/categories` | All categories of the tenant |
+| `POST /catalog/api/v1/items`, `GET/PUT/DELETE /catalog/api/v1/items/{id}`, `GET /catalog/api/v1/me/items` | Items (see [Items](#items)) |
 | `/catalog/q/health/live` | Liveness probe |
 | `/catalog/q/health/ready` | Readiness probe (database and gRPC server) |
 | `/catalog/q/openapi` | OpenAPI document |
@@ -105,6 +106,55 @@ request host (Envoy Gateway `requestHeaderModifier.set`, not `add`), and only th
 
 **Adding a tenant** means adding its id to `rso.tenants.ids` and a rolling restart; the schema is created on
 startup. Until every pod has restarted, old pods answer `TENANT_UNKNOWN` for the new tenant.
+
+## Items
+
+A seller lists an item as a draft, edits it, and (in the next step) submits it for review; a moderator approves or
+rejects it; only approved items can go to auction. The statuses and who sees an item:
+
+| Status | Meaning | Seen by | Seller may change or delete |
+| --- | --- | --- | --- |
+| `DRAFT` | being written by the seller | seller, moderators | yes |
+| `PENDING_REVIEW` | waiting for a moderator | seller, moderators | no |
+| `REJECTED` | rejected by a moderator; a change makes it a draft again | seller, moderators | yes |
+| `APPROVED` | can be put up for auction | everyone | no |
+| `IN_AUCTION` | an auction is scheduled or running | everyone | no |
+| `SOLD` | sold in an auction | everyone | no |
+
+| Endpoint | Who | Result |
+| --- | --- | --- |
+| `POST /api/v1/items` | role `seller` | `201` with the new draft and a `Location` header |
+| `GET /api/v1/items/{id}` | anyone who may see it (table above) | `200`; an item the user may not see answers `404`, as if it did not exist |
+| `GET /api/v1/me/items` | role `seller` | the seller's items in every status, most recently changed first |
+| `PUT /api/v1/items/{id}` | the item's seller | `200` with the new version; title, description and category are replaced |
+| `DELETE /api/v1/items/{id}` | the item's seller | `204` |
+
+**Concurrent changes.** Every item has a `version`. An update sends the version it was based on; if the item changed
+since (another tab, a moderator), the update is refused with `409` `VERSION_CONFLICT` and the client loads the item
+again, so no change is lost silently. An update that changes nothing keeps the version. A delete needs no version:
+the seller deletes the item whatever changed in it.
+
+**Errors** carry `{"code", "message"}`; clients branch on the code:
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `VALIDATION_FAILED` | a field is missing or too long (title up to 200, description up to 4000 characters) |
+| `400` | `UNKNOWN_CATEGORY` | the tenant has no such category |
+| `400` | `MALFORMED_REQUEST` | the body is no JSON, or a field has the wrong type (a text for `version`, a malformed UUID) |
+| `403` | `NOT_ITEM_OWNER` | the item is public but belongs to another seller |
+| `404` | `ITEM_NOT_FOUND` | no such item in the tenant, or the user may not see it |
+| `409` | `ITEM_NOT_EDITABLE` | the item is no longer a draft or rejected |
+| `404` | `NOT_FOUND` | no such endpoint, or an id in the path that is no UUID |
+| `409` | `VERSION_CONFLICT` | the item changed since the version the request was based on |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | the body is not `application/json` |
+
+Missing or invalid tokens (`401`) and missing roles (`403`) come without a body, from Quarkus security.
+
+The rules live in `ItemServiceImpl` (visibility and ownership) and `ItemState` (which statuses are public and
+editable); the resource only checks the role. `Location` headers carry the public address: the service takes the
+scheme from `X-Forwarded-Proto` (and the port from `X-Forwarded-Port`). Through the gateway only the gateway sets
+them; a caller that reaches the pod directly can set them too, but that changes only the addresses in its own
+responses. The OpenAPI document marks the operations that need a token (`bearer`).
 
 ## Security
 
@@ -266,6 +316,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.oidc.auth-server-url` | Keycloak realm URL for checking tokens, env `QUARKUS_OIDC_AUTH_SERVER_URL` | none in prod, startup fails without it (Compose's Keycloak `http://localhost:8180/...` in dev) | runtime |
 | `quarkus.oidc.token.issuer` | Expected `iss` of the tokens, when it differs from what Keycloak announces, env `QUARKUS_OIDC_TOKEN_ISSUER` | as announced by Keycloak (`http://auctions.localhost:8000/...` in dev) | runtime |
 | `quarkus.oidc.token.audience` | Required `aud` of the tokens | `rso-api` | runtime |
+| `quarkus.http.proxy.proxy-address-forwarding`, `quarkus.http.proxy.allow-x-forwarded` | Take scheme, port and client address from the gateway's `X-Forwarded-*` headers | `true` | runtime |
 | `rso.grpc.server.max-connection-age` | gRPC connections are closed after this age, so clients find new pods | `60s` | runtime |
 
 ## Project structure

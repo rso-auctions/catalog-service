@@ -1,10 +1,21 @@
 package si.fri.rso.auctions.catalog.service;
 
+import java.util.List;
 import java.util.UUID;
+import si.fri.rso.auctions.catalog.exceptions.ItemNotEditableException;
 import si.fri.rso.auctions.catalog.exceptions.ItemNotFoundException;
+import si.fri.rso.auctions.catalog.exceptions.ItemVersionConflictException;
+import si.fri.rso.auctions.catalog.exceptions.NotItemOwnerException;
+import si.fri.rso.auctions.catalog.exceptions.UnknownCategoryException;
+import si.fri.rso.auctions.catalog.lib.dto.Item;
+import si.fri.rso.auctions.catalog.lib.dto.ItemCreateRequest;
 import si.fri.rso.auctions.catalog.lib.dto.ItemForAuction;
+import si.fri.rso.auctions.catalog.lib.dto.ItemUpdateRequest;
 
-/** Business operations on items. */
+/**
+ * Business operations on items, in the current tenant and on behalf of the current user. An item the user may not
+ * see (a draft or an item under review of another seller) is treated as missing.
+ */
 public interface ItemService {
 
   /**
@@ -13,4 +24,42 @@ public interface ItemService {
    * @throws ItemNotFoundException if the current tenant has no such item
    */
   ItemForAuction getForAuction(UUID itemId);
+
+  /**
+   * Creates a draft item of the signed-in seller.
+   *
+   * @throws UnknownCategoryException if the tenant has no such category
+   */
+  Item create(ItemCreateRequest request);
+
+  /**
+   * Returns the item if the user may see it: public items to everyone, the others to their seller and moderators.
+   *
+   * @throws ItemNotFoundException if there is no such item or the user may not see it
+   */
+  Item get(UUID itemId);
+
+  /** Returns the signed-in seller's items, most recently changed first. */
+  List<Item> listMine();
+
+  /**
+   * Replaces title, description and category of the seller's draft or rejected item; a rejected item becomes a draft
+   * again.
+   *
+   * @throws ItemNotFoundException if there is no such item or the user may not see it
+   * @throws NotItemOwnerException if the user sees the item but is not its seller
+   * @throws ItemNotEditableException if the item is neither a draft nor rejected
+   * @throws ItemVersionConflictException if the item changed since {@code request.version()}
+   * @throws UnknownCategoryException if the tenant has no such category
+   */
+  Item update(UUID itemId, ItemUpdateRequest request);
+
+  /**
+   * Deletes the seller's draft or rejected item.
+   *
+   * @throws ItemNotFoundException if there is no such item or the user may not see it
+   * @throws NotItemOwnerException if the user sees the item but is not its seller
+   * @throws ItemNotEditableException if the item is neither a draft nor rejected
+   */
+  void delete(UUID itemId);
 }

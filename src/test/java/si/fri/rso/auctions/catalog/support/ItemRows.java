@@ -8,7 +8,7 @@ import java.sql.Statement;
 import java.util.UUID;
 import si.fri.rso.auctions.catalog.tenancy.TenantRegistry;
 
-/** Writes items straight into a tenant schema, until the catalog has its own API for them. Test use only. */
+/** Writes items straight into a tenant schema, in any status (the API creates only drafts). Test use only. */
 public final class ItemRows {
 
   /** Seed category, present in every tenant. */
