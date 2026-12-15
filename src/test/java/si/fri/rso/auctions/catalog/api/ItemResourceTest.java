@@ -221,7 +221,7 @@ class ItemResourceTest {
   }
 
   @Test
-  void approvedItemIsNoLongerEditable() throws SQLException {
+  void approvedItemIsNoLongerEditableButDeletable() throws SQLException {
     UUID id = ItemRows.insert(dataSource, "avto", SELLER, "Approved", "APPROVED", null);
     seller()
         .body(Map.of("title", "Changed", "categoryId", ItemRows.VEHICLES, "version", 0))
@@ -229,7 +229,15 @@ class ItemResourceTest {
         .then()
         .statusCode(409)
         .body("code", is("ITEM_NOT_EDITABLE"));
-    seller().delete(ITEMS + "/" + id).then().statusCode(409).body("code", is("ITEM_NOT_EDITABLE"));
+    seller().delete(ITEMS + "/" + id).then().statusCode(204);
+  }
+
+  @Test
+  void itemsUnderReviewOrInAuctionCannotBeDeleted() throws SQLException {
+    UUID pending = ItemRows.insert(dataSource, "avto", SELLER, "Pending", "PENDING_REVIEW", null);
+    UUID inAuction = ItemRows.insert(dataSource, "avto", SELLER, "In auction", "IN_AUCTION", null);
+    seller().delete(ITEMS + "/" + pending).then().statusCode(409).body("code", is("ITEM_NOT_EDITABLE"));
+    seller().delete(ITEMS + "/" + inAuction).then().statusCode(409).body("code", is("ITEM_NOT_EDITABLE"));
   }
 
   @Test

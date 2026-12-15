@@ -11,6 +11,9 @@ import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
+import si.fri.rso.auctions.catalog.exceptions.InvalidItemTransitionException;
+import si.fri.rso.auctions.catalog.exceptions.ItemVersionConflictException;
 import si.fri.rso.auctions.catalog.persistence.models.common.BaseEntity;
 
 /** Item a seller lists in the catalog and may put up for auction once a moderator approves it. */
@@ -41,11 +44,99 @@ public class ItemEntity extends BaseEntity {
   @NotNull
   @Enumerated(EnumType.STRING)
   @Column(name = "status", nullable = false, length = 24)
-  private ItemState status;
+  private ItemState status = ItemState.DRAFT;
 
   @Size(max = 1024)
   @Column(name = "thumbnail_url", length = 1024)
   private String thumbnailUrl;
+
+  /** Why the moderator rejected the item; cleared when it is submitted again. */
+  @Size(max = 1000)
+  @Column(name = "rejection_reason", length = 1000)
+  private String rejectionReason;
+
+  /** When the seller last submitted the item for review; the moderation queue is ordered by it. */
+  @Column(name = "submitted_at")
+  private Instant submittedAt;
+
+  /** Keycloak user id of the moderator who last approved or rejected the item. */
+  @Size(max = 64)
+  @Column(name = "reviewed_by", length = 64)
+  private String reviewedBy;
+
+  @Column(name = "reviewed_at")
+  private Instant reviewedAt;
+
+  /**
+   * Moves the item to {@code target} if the life cycle allows it ({@link ItemState#canMoveTo}). Every status change
+   * goes through here. For changes by users, see {@link #moveTo(ItemState, long)}.
+   *
+   * @throws InvalidItemTransitionException if the item cannot go from its status to {@code target}
+   */
+  public void moveTo(ItemState target) {
+    requireTransition(target);
+    status = target;
+  }
+
+  /**
+   * Like {@link #moveTo(ItemState)}, for a change a user made from what they saw: refused also if the item changed
+   * since (optimistic locking across requests; the entity's own {@code @Version} check only catches changes made
+   * during the same transaction). The status is checked first, as it says more: a second click on "submit" learns
+   * that the item is already submitted, not merely that it changed.
+   *
+   * @throws InvalidItemTransitionException if the item cannot go from its status to {@code target}
+   * @throws ItemVersionConflictException if the item's version is not {@code expectedVersion}
+   */
+  public void moveTo(ItemState target, long expectedVersion) {
+    requireTransition(target);
+    requireVersion(expectedVersion);
+    status = target;
+  }
+
+  /**
+   * Refuses a change based on an older version of the item.
+   *
+   * @throws ItemVersionConflictException if the item's version is not {@code expected}
+   */
+  public void requireVersion(long expected) {
+    if (getVersion() == null || getVersion() != expected) {
+      throw new ItemVersionConflictException(getId());
+    }
+  }
+
+  /** Puts the seller's draft into the moderation queue. */
+  public void submit(long expectedVersion, Instant now) {
+    moveTo(ItemState.PENDING_REVIEW, expectedVersion);
+    submittedAt = now;
+    rejectionReason = null;
+  }
+
+  /** Takes the item out of the moderation queue, back to a draft the seller can edit. */
+  public void withdraw(long expectedVersion) {
+    moveTo(ItemState.DRAFT, expectedVersion);
+  }
+
+  public void approve(String moderatorId, long expectedVersion, Instant now) {
+    moveTo(ItemState.APPROVED, expectedVersion);
+    review(moderatorId, now);
+  }
+
+  public void reject(String moderatorId, String reason, long expectedVersion, Instant now) {
+    moveTo(ItemState.REJECTED, expectedVersion);
+    rejectionReason = reason;
+    review(moderatorId, now);
+  }
+
+  private void requireTransition(ItemState target) {
+    if (!status.canMoveTo(target)) {
+      throw new InvalidItemTransitionException(getId(), status, target);
+    }
+  }
+
+  private void review(String moderatorId, Instant now) {
+    reviewedBy = moderatorId;
+    reviewedAt = now;
+  }
 
   public String getSellerId() {
     return sellerId;
@@ -83,9 +174,6 @@ public class ItemEntity extends BaseEntity {
     return status;
   }
 
-  public void setStatus(ItemState status) {
-    this.status = status;
-  }
 
   public String getThumbnailUrl() {
     return thumbnailUrl;
@@ -93,5 +181,21 @@ public class ItemEntity extends BaseEntity {
 
   public void setThumbnailUrl(String thumbnailUrl) {
     this.thumbnailUrl = thumbnailUrl;
+  }
+
+  public String getRejectionReason() {
+    return rejectionReason;
+  }
+
+  public Instant getSubmittedAt() {
+    return submittedAt;
+  }
+
+  public String getReviewedBy() {
+    return reviewedBy;
+  }
+
+  public Instant getReviewedAt() {
+    return reviewedAt;
   }
 }

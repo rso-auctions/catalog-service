@@ -2,6 +2,7 @@ package si.fri.rso.auctions.catalog.service;
 
 import java.util.List;
 import java.util.UUID;
+import si.fri.rso.auctions.catalog.exceptions.InvalidItemTransitionException;
 import si.fri.rso.auctions.catalog.exceptions.ItemNotEditableException;
 import si.fri.rso.auctions.catalog.exceptions.ItemNotFoundException;
 import si.fri.rso.auctions.catalog.exceptions.ItemVersionConflictException;
@@ -11,6 +12,7 @@ import si.fri.rso.auctions.catalog.lib.dto.Item;
 import si.fri.rso.auctions.catalog.lib.dto.ItemCreateRequest;
 import si.fri.rso.auctions.catalog.lib.dto.ItemForAuction;
 import si.fri.rso.auctions.catalog.lib.dto.ItemUpdateRequest;
+import si.fri.rso.auctions.catalog.lib.dto.ItemVersionRequest;
 
 /**
  * Business operations on items, in the current tenant and on behalf of the current user. An item the user may not
@@ -55,11 +57,31 @@ public interface ItemService {
   Item update(UUID itemId, ItemUpdateRequest request);
 
   /**
-   * Deletes the seller's draft or rejected item.
+   * Submits the seller's draft for review by a moderator.
    *
    * @throws ItemNotFoundException if there is no such item or the user may not see it
    * @throws NotItemOwnerException if the user sees the item but is not its seller
-   * @throws ItemNotEditableException if the item is neither a draft nor rejected
+   * @throws InvalidItemTransitionException if the item is not a draft
+   * @throws ItemVersionConflictException if the item changed since {@code request.version()}
+   */
+  Item submit(UUID itemId, ItemVersionRequest request);
+
+  /**
+   * Takes the seller's item out of the moderation queue, back to a draft.
+   *
+   * @throws ItemNotFoundException if there is no such item or the user may not see it
+   * @throws NotItemOwnerException if the user sees the item but is not its seller
+   * @throws InvalidItemTransitionException if the item is not waiting for review
+   * @throws ItemVersionConflictException if the item changed since {@code request.version()}
+   */
+  Item withdraw(UUID itemId, ItemVersionRequest request);
+
+  /**
+   * Deletes the seller's item while it is a draft, rejected, or approved but not in an auction.
+   *
+   * @throws ItemNotFoundException if there is no such item or the user may not see it
+   * @throws NotItemOwnerException if the user sees the item but is not its seller
+   * @throws ItemNotEditableException if the item is under review, in an auction or sold
    */
   void delete(UUID itemId);
 }

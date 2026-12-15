@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261215-1" author="rso-auctions">
+        <comment>Moderation of items: when an item was submitted, who reviewed it and why it was rejected</comment>
+        <addColumn tableName="items">
+            <column name="rejection_reason" type="varchar(1000)"/>
+            <column name="submitted_at" type="timestamp with time zone"/>
+            <!-- Keycloak user id (sub claim) of the moderator. -->
+            <column name="reviewed_by" type="varchar(64)"/>
+            <column name="reviewed_at" type="timestamp with time zone"/>
+        </addColumn>
+        <!-- The moderation queue: items in PENDING_REVIEW by submission time. -->
+        <createIndex tableName="items" indexName="ix_items_status_submitted_at">
+            <column name="status"/>
+            <column name="submitted_at"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

@@ -42,7 +42,8 @@ The service starts on <http://localhost:8081/catalog>. Useful endpoints:
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /catalog/api/v1/categories` | All categories of the tenant |
-| `POST /catalog/api/v1/items`, `GET/PUT/DELETE /catalog/api/v1/items/{id}`, `GET /catalog/api/v1/me/items` | Items (see [Items](#items)) |
+| `POST /catalog/api/v1/items`, `GET/PUT/DELETE /catalog/api/v1/items/{id}`, `POST /catalog/api/v1/items/{id}/submit`, `GET /catalog/api/v1/me/items` | Items (see [Items](#items)) |
+| `GET /catalog/api/v1/moderation/items`, `POST /catalog/api/v1/moderation/items/{id}/approve` and `/reject` | Moderation (see [Moderation](#moderation)) |
 | `/catalog/q/health/live` | Liveness probe |
 | `/catalog/q/health/ready` | Readiness probe (database and gRPC server) |
 | `/catalog/q/openapi` | OpenAPI document |
@@ -109,17 +110,32 @@ startup. Until every pod has restarted, old pods answer `TENANT_UNKNOWN` for the
 
 ## Items
 
-A seller lists an item as a draft, edits it, and (in the next step) submits it for review; a moderator approves or
-rejects it; only approved items can go to auction. The statuses and who sees an item:
+A seller lists an item as a draft, edits it, and submits it for review; a moderator approves or rejects it; only
+approved items can go to auction. The life cycle (`ItemState.canMoveTo`, the one place that knows it; every status
+change goes through `ItemEntity.moveTo`):
 
-| Status | Meaning | Seen by | Seller may change or delete |
-| --- | --- | --- | --- |
-| `DRAFT` | being written by the seller | seller, moderators | yes |
-| `PENDING_REVIEW` | waiting for a moderator | seller, moderators | no |
-| `REJECTED` | rejected by a moderator; a change makes it a draft again | seller, moderators | yes |
-| `APPROVED` | can be put up for auction | everyone | no |
-| `IN_AUCTION` | an auction is scheduled or running | everyone | no |
-| `SOLD` | sold in an auction | everyone | no |
+```
+┌──────── withdraw ────────┐
+▼                          │
+DRAFT ──── submit ────▶ PENDING_REVIEW ──approve──▶ APPROVED ──auction──▶ IN_AUCTION ──sold──▶ SOLD
+▲                          │                        ▲                        │
+└── edit ── REJECTED ◀── reject                     └─────── not sold ───────┘
+```
+
+The auction transitions (an auction scheduled, sold, not sold) will come from auction-service events. The statuses
+and who sees an item:
+
+| Status | Meaning | Seen by | Seller may change | Seller may delete |
+| --- | --- | --- | --- | --- |
+| `DRAFT` | being written by the seller | seller, moderators | yes | yes |
+| `PENDING_REVIEW` | waiting for a moderator; the seller can withdraw it to a draft | seller, moderators | no | no (withdraw first) |
+| `REJECTED` | rejected by a moderator; a change makes it a draft again | seller, moderators | yes | yes |
+| `APPROVED` | can be put up for auction | everyone | no | yes |
+| `IN_AUCTION` | an auction is scheduled or running | everyone | no | no |
+| `SOLD` | sold in an auction | everyone | no | no |
+
+Deleting an approved item can race with auction-service scheduling an auction for it; the auction step will close
+that gap (auction-service checks the item when it schedules, and catalog refuses to delete an item in an auction).
 
 | Endpoint | Who | Result |
 | --- | --- | --- |
@@ -128,33 +144,58 @@ rejects it; only approved items can go to auction. The statuses and who sees an 
 | `GET /api/v1/me/items` | role `seller` | the seller's items in every status, most recently changed first |
 | `PUT /api/v1/items/{id}` | the item's seller | `200` with the new version; title, description and category are replaced |
 | `DELETE /api/v1/items/{id}` | the item's seller | `204` |
+| `POST /api/v1/items/{id}/submit` with `{"version"}` | the item's seller | `200`; the draft goes to the moderation queue (`PENDING_REVIEW`) |
+| `POST /api/v1/items/{id}/withdraw` with `{"version"}` | the item's seller | `200`; the item leaves the queue and is a draft again |
 
-**Concurrent changes.** Every item has a `version`. An update sends the version it was based on; if the item changed
-since (another tab, a moderator), the update is refused with `409` `VERSION_CONFLICT` and the client loads the item
-again, so no change is lost silently. An update that changes nothing keeps the version. A delete needs no version:
+**Concurrent changes.** Every item has a `version`. Updates, submissions, withdrawals and reviews send the version
+they were based on; if the item changed since (another tab, a moderator), the request is refused with `409`
+`VERSION_CONFLICT` and the client loads the item again, so no change is lost silently. The status is checked before
+the version: a second click on "submit" gets `INVALID_STATUS_TRANSITION` (already submitted), which says more. Two
+requests that pass the version check at the same moment are stopped by the entity's own `@Version` on write
+(`ItemConcurrencyTest`). An update that changes nothing keeps the version. A delete needs no version:
 the seller deletes the item whatever changed in it.
 
 **Errors** carry `{"code", "message"}`; clients branch on the code:
 
 | Status | Code | When |
 | --- | --- | --- |
-| `400` | `VALIDATION_FAILED` | a field is missing or too long (title up to 200, description up to 4000 characters) |
+| `400` | `VALIDATION_FAILED` | a field is missing, blank or too long (title up to 200, description up to 4000, rejection reason up to 1000 characters) |
 | `400` | `UNKNOWN_CATEGORY` | the tenant has no such category |
 | `400` | `MALFORMED_REQUEST` | the body is no JSON, or a field has the wrong type (a text for `version`, a malformed UUID) |
 | `403` | `NOT_ITEM_OWNER` | the item is public but belongs to another seller |
+| `403` | `OWN_ITEM` | a moderator tries to review their own item |
 | `404` | `ITEM_NOT_FOUND` | no such item in the tenant, or the user may not see it |
-| `409` | `ITEM_NOT_EDITABLE` | the item is no longer a draft or rejected |
 | `404` | `NOT_FOUND` | no such endpoint, or an id in the path that is no UUID |
+| `409` | `ITEM_NOT_EDITABLE` | the seller may not change or delete the item in its status (table above) |
+| `409` | `INVALID_STATUS_TRANSITION` | the life cycle does not allow it, e.g. submitting an item twice or approving a draft |
 | `409` | `VERSION_CONFLICT` | the item changed since the version the request was based on |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | the body is not `application/json` |
 
 Missing or invalid tokens (`401`) and missing roles (`403`) come without a body, from Quarkus security.
 
-The rules live in `ItemServiceImpl` (visibility and ownership) and `ItemState` (which statuses are public and
-editable); the resource only checks the role. `Location` headers carry the public address: the service takes the
+The rules live in `ItemServiceImpl` and `ModerationServiceImpl` (visibility and ownership), `ItemState` (the life
+cycle, which statuses are public, editable and deletable) and `ItemEntity` (status and version checks of every
+change); the resources only check the role. `Location` headers carry the public address: the service takes the
 scheme from `X-Forwarded-Proto` (and the port from `X-Forwarded-Port`). Through the gateway only the gateway sets
 them; a caller that reaches the pod directly can set them too, but that changes only the addresses in its own
 responses. The OpenAPI document marks the operations that need a token (`bearer`).
+
+## Moderation
+
+Moderators (realm role `moderator`) review the submitted items of their tenant:
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /api/v1/moderation/items` | the queue: items in `PENDING_REVIEW`, longest waiting first (by `submittedAt`), without the moderator's own |
+| `POST /api/v1/moderation/items/{id}/approve` with `{"version"}` | `APPROVED`; the item becomes public and can go to auction |
+| `POST /api/v1/moderation/items/{id}/reject` with `{"version", "reason"}` | `REJECTED`; the seller sees `rejectionReason` (up to 1000 characters) |
+
+A moderator who also sells cannot review their own item (`403` `OWN_ITEM`); their queue leaves those out, and
+another moderator reviews them. The seller corrects a rejected item
+(it becomes a draft and keeps the reason, so the seller still sees what to fix) and submits it again, which clears
+the reason. Who reviewed an item and when is stored (`reviewed_by`, `reviewed_at`) but not exposed yet. The queue
+has no paging; a tenant's queue is expected to stay short. Other services will learn of approvals through events
+(outbox to NATS), in a later step.
 
 ## Security
 
@@ -331,7 +372,7 @@ src/main/java/si/fri/rso/auctions/catalog
 ├── integrations   Clients for external systems (Azure AI Vision, Blob Storage)
 ├── events         NATS JetStream producers and consumers
 ├── exceptions     Domain exceptions and their HTTP mappers
-├── security       Roles and the tenant check of signed-in users
+├── security       Roles, the current user, and the tenant check of signed-in users
 └── tenancy        Tenant resolution, schema per tenant, migrations per tenant
 src/main/resources  Configuration; Liquibase migrations in db/changelog
 src/main/docker     Dockerfile

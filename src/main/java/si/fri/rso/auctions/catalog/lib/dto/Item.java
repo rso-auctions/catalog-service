@@ -22,6 +22,9 @@ public record Item(
     @Schema(required = true, examples = "VEHICLES") String categoryCode,
     @Schema(required = true) ItemStatus status,
     @Schema(description = "Public URL of the thumbnail; null without a photo") String thumbnailUrl,
+    @Schema(description = "Why a moderator rejected the item; set only while it is rejected or edited after that")
+        String rejectionReason,
+    @Schema(description = "When the seller last submitted the item for review") Instant submittedAt,
     @Schema(required = true) Instant createdAt,
     @Schema(required = true) Instant updatedAt,
     @Schema(required = true, examples = "0") long version) {}

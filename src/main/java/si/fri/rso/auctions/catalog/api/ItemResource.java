@@ -11,6 +11,7 @@ import si.fri.rso.auctions.catalog.api.specs.ItemApiSpec;
 import si.fri.rso.auctions.catalog.lib.dto.Item;
 import si.fri.rso.auctions.catalog.lib.dto.ItemCreateRequest;
 import si.fri.rso.auctions.catalog.lib.dto.ItemUpdateRequest;
+import si.fri.rso.auctions.catalog.lib.dto.ItemVersionRequest;
 import si.fri.rso.auctions.catalog.security.Roles;
 import si.fri.rso.auctions.catalog.service.ItemService;
 
@@ -51,6 +52,18 @@ public class ItemResource implements ItemApiSpec {
   @RolesAllowed(Roles.SELLER)
   public Item update(UUID id, ItemUpdateRequest request) {
     return itemService.update(id, request);
+  }
+
+  @Override
+  @RolesAllowed(Roles.SELLER)
+  public Item submit(UUID id, ItemVersionRequest request) {
+    return itemService.submit(id, request);
+  }
+
+  @Override
+  @RolesAllowed(Roles.SELLER)
+  public Item withdraw(UUID id, ItemVersionRequest request) {
+    return itemService.withdraw(id, request);
   }
 
   @Override

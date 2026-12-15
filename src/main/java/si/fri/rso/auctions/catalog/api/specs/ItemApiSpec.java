@@ -27,6 +27,7 @@ import si.fri.rso.auctions.catalog.lib.dto.ErrorResponse;
 import si.fri.rso.auctions.catalog.lib.dto.Item;
 import si.fri.rso.auctions.catalog.lib.dto.ItemCreateRequest;
 import si.fri.rso.auctions.catalog.lib.dto.ItemUpdateRequest;
+import si.fri.rso.auctions.catalog.lib.dto.ItemVersionRequest;
 
 /**
  * API spec for items: sellers create and edit their listings; anyone reads approved ones. The roles are enforced by
@@ -44,6 +45,9 @@ public interface ItemApiSpec {
   String BAD_REQUEST =
       "Invalid or malformed body (VALIDATION_FAILED, MALFORMED_REQUEST), unknown category (UNKNOWN_CATEGORY), or"
           + " missing or unknown tenant (TENANT_MISSING, TENANT_UNKNOWN)";
+  String BAD_ACTION_REQUEST =
+      "Version missing or malformed body (VALIDATION_FAILED, MALFORMED_REQUEST), or missing or unknown tenant"
+          + " (TENANT_MISSING, TENANT_UNKNOWN)";
   String UNAUTHORIZED = "No valid access token";
   String FORBIDDEN_ROLE = "Role seller missing, or the user belongs to another tenant (TENANT_MISMATCH)";
   String FORBIDDEN_OWNER =
@@ -150,7 +154,77 @@ public interface ItemApiSpec {
   @Consumes(MediaType.APPLICATION_JSON)
   Item update(@PathParam("id") UUID id, @Valid @NotNull ItemUpdateRequest request);
 
-  @Operation(summary = "Delete an item", description = "Deletes the seller's draft or rejected item. Role seller.")
+  @Operation(
+      summary = "Submit an item for review",
+      description =
+          "Puts the seller's draft into the moderation queue (PENDING_REVIEW); it can no longer be edited until a"
+              + " moderator rejects it. Role seller.")
+  @SecurityRequirement(name = BEARER)
+  @APIResponse(
+      responseCode = "200",
+      description = "The submitted item",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = Item.class)))
+  @APIResponse(
+      responseCode = "400",
+      description = BAD_ACTION_REQUEST,
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(responseCode = "401", description = UNAUTHORIZED)
+  @APIResponse(
+      responseCode = "403",
+      description = FORBIDDEN_OWNER,
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(
+      responseCode = "404",
+      description = NOT_FOUND,
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(
+      responseCode = "409",
+      description =
+          "Item is not a draft (INVALID_STATUS_TRANSITION), or changed since the given version"
+              + " (VERSION_CONFLICT)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @POST
+  @Path("/items/{id}/submit")
+  @Consumes(MediaType.APPLICATION_JSON)
+  Item submit(@PathParam("id") UUID id, @Valid @NotNull ItemVersionRequest request);
+
+  @Operation(
+      summary = "Withdraw an item from review",
+      description = "Takes the seller's item out of the moderation queue, back to a draft. Role seller.")
+  @SecurityRequirement(name = BEARER)
+  @APIResponse(
+      responseCode = "200",
+      description = "The item, a draft again",
+      content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = Item.class)))
+  @APIResponse(
+      responseCode = "400",
+      description = BAD_ACTION_REQUEST,
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(responseCode = "401", description = UNAUTHORIZED)
+  @APIResponse(
+      responseCode = "403",
+      description = FORBIDDEN_OWNER,
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(
+      responseCode = "404",
+      description = NOT_FOUND,
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(
+      responseCode = "409",
+      description =
+          "Item is not waiting for review (INVALID_STATUS_TRANSITION), or changed since the given version"
+              + " (VERSION_CONFLICT)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @POST
+  @Path("/items/{id}/withdraw")
+  @Consumes(MediaType.APPLICATION_JSON)
+  Item withdraw(@PathParam("id") UUID id, @Valid @NotNull ItemVersionRequest request);
+
+  @Operation(
+      summary = "Delete an item",
+      description =
+          "Deletes the seller's item while it is a draft, rejected, or approved but not in an auction. An item under"
+              + " review has to be withdrawn first. Role seller.")
   @SecurityRequirement(name = BEARER)
   @TenantApiResponses
   @APIResponse(responseCode = "204", description = "Deleted")
@@ -165,7 +239,7 @@ public interface ItemApiSpec {
       content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
   @APIResponse(
       responseCode = "409",
-      description = "Item no longer a draft or rejected (ITEM_NOT_EDITABLE)",
+      description = "Item under review, in an auction or sold (ITEM_NOT_EDITABLE)",
       content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
   @DELETE
   @Path("/items/{id}")

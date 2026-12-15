@@ -12,10 +12,13 @@ import jakarta.ws.rs.core.Response;
 import java.util.stream.Collectors;
 import org.jboss.resteasy.reactive.RestResponse;
 import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
+import si.fri.rso.auctions.catalog.exceptions.BlankRejectionReasonException;
+import si.fri.rso.auctions.catalog.exceptions.InvalidItemTransitionException;
 import si.fri.rso.auctions.catalog.exceptions.ItemNotEditableException;
 import si.fri.rso.auctions.catalog.exceptions.ItemNotFoundException;
 import si.fri.rso.auctions.catalog.exceptions.ItemVersionConflictException;
 import si.fri.rso.auctions.catalog.exceptions.NotItemOwnerException;
+import si.fri.rso.auctions.catalog.exceptions.OwnItemReviewException;
 import si.fri.rso.auctions.catalog.exceptions.UnknownCategoryException;
 import si.fri.rso.auctions.catalog.lib.dto.ErrorResponse;
 
@@ -38,6 +41,21 @@ public class ApiExceptionMappers {
   @ServerExceptionMapper
   public RestResponse<ErrorResponse> notEditable(ItemNotEditableException e) {
     return error(RestResponse.Status.CONFLICT, "ITEM_NOT_EDITABLE", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> invalidTransition(InvalidItemTransitionException e) {
+    return error(RestResponse.Status.CONFLICT, "INVALID_STATUS_TRANSITION", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> blankReason(BlankRejectionReasonException e) {
+    return error(RestResponse.Status.BAD_REQUEST, "VALIDATION_FAILED", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> ownItem(OwnItemReviewException e) {
+    return error(RestResponse.Status.FORBIDDEN, "OWN_ITEM", e.getMessage());
   }
 
   /** Both the explicit version check and Hibernate's own, for a change made by another request meanwhile. */

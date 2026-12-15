@@ -6,4 +6,5 @@
 
     <include file="db.20261112.create-categories.xml" relativeToChangelogFile="true"/>
     <include file="db.20261204.create-items.xml" relativeToChangelogFile="true"/>
+    <include file="db.20261215.item-review.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
