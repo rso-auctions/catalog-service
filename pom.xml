@@ -87,6 +87,11 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-grpc</artifactId>
         </dependency>
+        <!-- Public browsing of the catalog (approved items, search, paging). -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-graphql</artifactId>
+        </dependency>
         <!-- Bearer tokens from Keycloak (realm rso-auctions). -->
         <dependency>
             <groupId>io.quarkus</groupId>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261215-2" author="rso-auctions">
+        <comment>The public catalog: public items, most recently approved first</comment>
+        <createIndex tableName="items" indexName="ix_items_status_reviewed_at">
+            <column name="status"/>
+            <column name="reviewed_at" descending="true"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

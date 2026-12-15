@@ -5,14 +5,18 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.UUID;
 import si.fri.rso.auctions.catalog.tenancy.TenantRegistry;
 
 /** Writes items straight into a tenant schema, in any status (the API creates only drafts). Test use only. */
 public final class ItemRows {
 
-  /** Seed category, present in every tenant. */
+  /** Seed categories, present in every tenant. */
   public static final UUID VEHICLES = UUID.fromString("8e3d4f50-483a-44d5-8b21-dab0b533e64b");
+
+  public static final UUID ELECTRONICS = UUID.fromString("2ad595c4-ae08-4973-be76-cf80f016e986");
 
   private ItemRows() {}
 
@@ -36,6 +40,21 @@ public final class ItemRows {
       statement.executeUpdate();
     }
     return id;
+  }
+
+  /** Sets the category and the time a moderator reviewed the item. */
+  public static void categorizeAndReview(
+      AgroalDataSource dataSource, String tenantId, UUID itemId, UUID categoryId, Instant reviewedAt)
+      throws SQLException {
+    String sql =
+        "update " + TenantRegistry.schemaFor(tenantId) + ".items set category_id = ?, reviewed_at = ? where id = ?";
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setObject(1, categoryId);
+      statement.setTimestamp(2, Timestamp.from(reviewedAt));
+      statement.setObject(3, itemId);
+      statement.executeUpdate();
+    }
   }
 
   /** Deletes the items of every given tenant. */

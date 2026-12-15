@@ -35,14 +35,22 @@ public class TenantClaimFilter implements ContainerRequestFilter {
     this.tenantContext = tenantContext;
   }
 
-  @Override
-  public void filter(ContainerRequestContext request) {
+  /**
+   * Whether the user may act in the tenant: anonymous users may (they only read public data), signed-in users only in
+   * the tenant of their token. Also used by the GraphQL API, which JAX-RS filters do not cover.
+   */
+  public static boolean mayActIn(SecurityIdentity identity, String tenantId) {
     if (identity.isAnonymous()) {
-      return;
+      return true;
     }
     String claimed =
         identity.getPrincipal() instanceof JsonWebToken token ? token.getClaim(TENANT_CLAIM) : null;
-    if (claimed == null || !claimed.equals(tenantContext.getTenantId().orElse(null))) {
+    return claimed != null && claimed.equals(tenantId);
+  }
+
+  @Override
+  public void filter(ContainerRequestContext request) {
+    if (!mayActIn(identity, tenantContext.getTenantId().orElse(null))) {
       request.abortWith(
           Response.status(Response.Status.FORBIDDEN)
               .type(MediaType.APPLICATION_JSON)

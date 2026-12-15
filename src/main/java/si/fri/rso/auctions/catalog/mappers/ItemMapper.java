@@ -3,13 +3,16 @@ package si.fri.rso.auctions.catalog.mappers;
 import java.util.List;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import si.fri.rso.auctions.catalog.lib.dto.CatalogItem;
 import si.fri.rso.auctions.catalog.lib.dto.Item;
 import si.fri.rso.auctions.catalog.lib.dto.ItemForAuction;
+import si.fri.rso.auctions.catalog.lib.dto.PublicItemStatus;
 import si.fri.rso.auctions.catalog.mappers.common.CommonMapperConfig;
 import si.fri.rso.auctions.catalog.persistence.models.ItemEntity;
+import si.fri.rso.auctions.catalog.persistence.models.ItemState;
 
 /** Maps items between the persistence and service representations. */
-@Mapper(config = CommonMapperConfig.class)
+@Mapper(config = CommonMapperConfig.class, uses = CategoryMapper.class)
 public interface ItemMapper {
 
   @Mapping(target = "categoryCode", source = "category.code")
@@ -20,4 +23,19 @@ public interface ItemMapper {
   Item toDto(ItemEntity entity);
 
   List<Item> toDtos(List<ItemEntity> entities);
+
+  @Mapping(target = "approvedAt", source = "reviewedAt")
+  CatalogItem toCatalogItem(ItemEntity entity);
+
+  List<CatalogItem> toCatalogItems(List<ItemEntity> entities);
+
+  /** Only public items reach the catalog; anything else here is a bug in the query. */
+  default PublicItemStatus toPublicStatus(ItemState state) {
+    return switch (state) {
+      case APPROVED -> PublicItemStatus.APPROVED;
+      case IN_AUCTION -> PublicItemStatus.IN_AUCTION;
+      case SOLD -> PublicItemStatus.SOLD;
+      case DRAFT, PENDING_REVIEW, REJECTED -> throw new IllegalStateException("Item in " + state + " is not public.");
+    };
+  }
 }

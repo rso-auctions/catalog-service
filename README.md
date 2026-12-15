@@ -43,6 +43,7 @@ The service starts on <http://localhost:8081/catalog>. Useful endpoints:
 | --- | --- |
 | `GET /catalog/api/v1/categories` | All categories of the tenant |
 | `POST /catalog/api/v1/items`, `GET/PUT/DELETE /catalog/api/v1/items/{id}`, `POST /catalog/api/v1/items/{id}/submit`, `GET /catalog/api/v1/me/items` | Items (see [Items](#items)) |
+| `POST /catalog/graphql`, `GET /catalog/graphql/schema.graphql` | Public catalog over GraphQL (see [Public catalog](#public-catalog-graphql)) |
 | `GET /catalog/api/v1/moderation/items`, `POST /catalog/api/v1/moderation/items/{id}/approve` and `/reject` | Moderation (see [Moderation](#moderation)) |
 | `/catalog/q/health/live` | Liveness probe |
 | `/catalog/q/health/ready` | Readiness probe (database and gRPC server) |
@@ -197,6 +198,46 @@ the reason. Who reviewed an item and when is stored (`reviewed_by`, `reviewed_at
 has no paging; a tenant's queue is expected to stay short. Other services will learn of approvals through events
 (outbox to NATS), in a later step.
 
+## Public catalog (GraphQL)
+
+Browsing goes through GraphQL at `/catalog/graphql`, so the web app asks for exactly the fields a list or a detail
+page needs; writing stays on REST. Everyone may read it, with or without a token. The schema is served at
+`/catalog/graphql/schema.graphql`.
+
+```graphql
+{
+  items(categoryCode: "VEHICLES", search: "golf", page: 0, size: 20) {
+    items { id title thumbnailUrl status category { code name } approvedAt }
+    totalCount totalPages hasNext
+  }
+  item(id: "3f1c2a9e-5b7d-4e8f-9a01-23456789abcd") { title description }
+  categories { code name }
+}
+```
+
+| Query | Result |
+| --- | --- |
+| `items(categoryCode, search, statuses, page, size)` | public items, most recently approved first. `statuses` defaults to `[APPROVED, IN_AUCTION]` (`SOLD` on request; an empty list or `null` means the default); `search` matches part of the title, case-insensitive, up to 100 characters; `page` 0 to 10000, `size` 1 to 100 (default 20; `null` means the default); a page past the end is empty |
+| `item(id)` | the item if it is public, otherwise `null` |
+| `categories` | the categories of the tenant, by name |
+
+The catalog type (`CatalogItem`) carries only what everyone may see: no seller id, no rejection reason. Paging is by
+page number with a total count, which suits a list with page links; a tenant's catalog is small enough for the
+count. The title search is a `like` on the lowercased title, which Postgres checks row by row among the public items;
+fine at this size (a trigram index would be the next step). The index on `(status, reviewed_at desc)` serves a list of
+one status in order; for the default two statuses Postgres sorts the matches.
+
+**Limits.** The endpoint is public and every top-level field (also each alias) runs as its own task with its own
+database connection, so a request may cost at most 60 fields (`instrumentation-query-complexity`), nest 5 levels
+deep and have 1000 tokens. A list page with categories needs about 15.
+
+**Tenant and errors.** The GraphQL endpoint is no JAX-RS resource, so `TenantRequestFilter` and
+`TenantClaimFilter` do not run for it; the `@GraphQlTenant` interceptor makes the same checks. As usual in
+GraphQL, failures come with status `200` and an `errors` entry whose `extensions.code` carries the REST code
+(`TENANT_MISSING`, `TENANT_UNKNOWN`, `TENANT_MISMATCH`); invalid arguments and too costly requests have
+`extensions.classification` `ValidationError`. Unexpected failures reach the client only as "System error" and are
+logged. An invalid token is still `401`, as authentication runs before any endpoint.
+
 ## Security
 
 The service checks the access tokens that Keycloak issues for the web app (realm `rso-auctions`, client
@@ -210,7 +251,7 @@ is simply `401`.
 | --- | --- | --- |
 | Reading (categories, approved items) is public, without a token or with a valid one | no annotation | `401` for an invalid or expired token, also here |
 | Writing needs a role (`seller`, `moderator`, …, the realm roles in `realm_access.roles`) | `@RolesAllowed` with constants from `security/Roles` | `401` without a valid token, `403` without the role |
-| A signed-in user acts only in their own tenant: the token's `tenant` claim must equal `X-Tenant-Id` | `TenantClaimFilter`, on every request with a token | `403` `TENANT_MISMATCH` |
+| A signed-in user acts only in their own tenant: the token's `tenant` claim must equal `X-Tenant-Id` | `TenantClaimFilter` on every REST request with a token, `@GraphQlTenant` on GraphQL | `403` `TENANT_MISMATCH` (GraphQL: error with that code) |
 
 The `tenant` claim comes from a user attribute that only Keycloak administrators can set, so a user cannot move
 themselves into another auction house; the gateway sets `X-Tenant-Id` from the host. Together they stop a user of one
@@ -357,6 +398,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.oidc.auth-server-url` | Keycloak realm URL for checking tokens, env `QUARKUS_OIDC_AUTH_SERVER_URL` | none in prod, startup fails without it (Compose's Keycloak `http://localhost:8180/...` in dev) | runtime |
 | `quarkus.oidc.token.issuer` | Expected `iss` of the tokens, when it differs from what Keycloak announces, env `QUARKUS_OIDC_TOKEN_ISSUER` | as announced by Keycloak (`http://auctions.localhost:8000/...` in dev) | runtime |
 | `quarkus.oidc.token.audience` | Required `aud` of the tokens | `rso-api` | runtime |
+| `quarkus.smallrye-graphql.instrumentation-query-complexity`, `…-query-depth`, `parser-max-tokens` | Cost limits of one GraphQL request | `60`, `5`, `1000` | runtime |
 | `quarkus.http.proxy.proxy-address-forwarding`, `quarkus.http.proxy.allow-x-forwarded` | Take scheme, port and client address from the gateway's `X-Forwarded-*` headers | `true` | runtime |
 | `rso.grpc.server.max-connection-age` | gRPC connections are closed after this age, so clients find new pods | `60s` | runtime |
 
@@ -364,7 +406,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 
 ```
 src/main/java/si/fri/rso/auctions/catalog
-├── api            REST, GraphQL and gRPC (api/grpc) inbound adapters, OpenAPI specs in api/specs
+├── api            REST, GraphQL (api/graphql) and gRPC (api/grpc) inbound adapters, OpenAPI specs in api/specs
 ├── lib/dto        API data transfer objects
 ├── service        Business logic (interfaces + impl)
 ├── persistence    Entities and repositories
