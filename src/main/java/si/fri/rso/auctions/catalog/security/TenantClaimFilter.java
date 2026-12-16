@@ -43,9 +43,10 @@ public class TenantClaimFilter implements ContainerRequestFilter {
     if (identity.isAnonymous()) {
       return true;
     }
-    String claimed =
+    // Only a single string counts: a tenant attribute with several values (a JSON array) is no tenant, not a 500.
+    Object claimed =
         identity.getPrincipal() instanceof JsonWebToken token ? token.getClaim(TENANT_CLAIM) : null;
-    return claimed != null && claimed.equals(tenantId);
+    return claimed instanceof String tenant && tenant.equals(tenantId);
   }
 
   @Override

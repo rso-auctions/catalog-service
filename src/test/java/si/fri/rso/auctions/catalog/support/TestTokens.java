@@ -24,7 +24,7 @@ public final class TestTokens {
   private String subject = "user-1";
   private String issuer = ISSUER;
   private String audience = "rso-api";
-  private String tenant = "avto";
+  private Object tenant = "avto";
   private Set<String> roles = Set.of();
   private Instant expiresAt = Instant.now().plusSeconds(300);
 
@@ -52,6 +52,12 @@ public final class TestTokens {
 
   /** The {@code tenant} claim; {@code null} leaves it out. */
   public TestTokens tenant(String tenant) {
+    this.tenant = tenant;
+    return this;
+  }
+
+  /** A {@code tenant} claim of another JSON type, e.g. a list (a Keycloak attribute with several values). */
+  public TestTokens tenantClaim(Object tenant) {
     this.tenant = tenant;
     return this;
   }

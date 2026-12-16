@@ -57,6 +57,15 @@ class SecurityTest {
   }
 
   @Test
+  void rejectsTenantClaimWithSeveralValues() {
+    inAvtoWith(TestTokens.user().tenantClaim(java.util.List.of("avto", "tech")).roles(Roles.SELLER))
+        .get(SELLER_ENDPOINT)
+        .then()
+        .statusCode(403)
+        .body("code", is("TENANT_MISMATCH"));
+  }
+
+  @Test
   void rejectsTokenWithoutTenantClaim() {
     inAvtoWith(TestTokens.user().tenant(null).roles(Roles.SELLER))
         .get(SELLER_ENDPOINT)
