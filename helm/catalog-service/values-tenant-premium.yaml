@@ -14,3 +14,9 @@ config:
   oidc:
     # Keycloak lives in rso; the short name keycloak only resolves inside that namespace.
     authServerUrl: http://keycloak.rso.svc.cluster.local:8080/auth/realms/rso-auctions
+  # NATS lives in rso as well. The consumer has a name of its own: with the shared copy's name, the two copies would
+  # take turns at the same messages, and each would drop the other's tenants.
+  nats:
+    url: nats://nats.rso.svc.cluster.local:4222
+  events:
+    consumerName: catalog-service-premium

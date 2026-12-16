@@ -12,6 +12,8 @@ data:
   {{- with .Values.config.oidc.issuer }}
   QUARKUS_OIDC_TOKEN_ISSUER: {{ . | quote }}
   {{- end }}
+  RSO_NATS_URL: {{ required "config.nats.url is required" .Values.config.nats.url | quote }}
+  RSO_EVENTS_CONSUMER_NAME: {{ required "config.events.consumerName is required" .Values.config.events.consumerName | quote }}
   QUARKUS_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
   # quarkus.log.category."si.fri.rso".level
   QUARKUS_LOG_CATEGORY__SI_FRI_RSO__LEVEL: {{ .Values.config.appLogLevel | quote }}

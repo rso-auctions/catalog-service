@@ -60,6 +60,39 @@ curl -H 'X-Tenant-Id: avto' http://localhost:8081/catalog/api/v1/categories
 Endpoints that need a signed-in user check the token against the Keycloak of Docker Compose (platform repository,
 `compose/`), on `http://localhost:8180`; without it running, the public endpoints still work.
 
+## Events from auction-service (NATS)
+
+[`AuctionEventsConsumer`](src/main/java/si/fri/rso/auctions/catalog/events/AuctionEventsConsumer.java) reads
+auction-service's stream `AUCTIONS` on NATS JetStream with a durable pull consumer, and
+[`ItemAuctionEvents`](src/main/java/si/fri/rso/auctions/catalog/events/ItemAuctionEvents.java) applies each event
+in a transaction of the event's tenant:
+
+| Event (subject) | Change | Repeated or late |
+| --- | --- | --- |
+| `AuctionScheduled` (`auction.<tenant>.AuctionScheduled`) | the item `APPROVED` → `IN_AUCTION` | already `IN_AUCTION`: nothing; deleted meanwhile (no item): nothing, logged; any other status: nothing, logged |
+
+- **Only its own tenants.** The consumer's subject filter lists the tenants of this copy
+  (`auction.avto.AuctionScheduled`, …), and an event whose payload names another tenant than its subject is dropped.
+  The premium copy has a consumer of its own name (`catalog-service-premium`): copies sharing one durable consumer
+  would split its messages between them.
+- **At least once, idempotent.** An event is acknowledged only after its transaction commits; a crash in between
+  delivers it again, and the handler changes nothing the second time. A passing failure (the database is down) is
+  delivered again after a pause that grows with each attempt (`rso.events.retry-delay`, 5 s, times the attempt, at
+  most 1 min), without a limit: dropping the event would leave the item in the wrong status for good. Every tenth
+  attempt is logged as an error. Batches of 10, so buffered messages do not wait past the 30 s ack wait behind a slow
+  one.
+- **Broken events are dropped** (`term`): no JSON, an unknown tenant, an id that is no UUID. They are logged as
+  errors and never block the events after them.
+- **NATS away.** The service starts and serves its API without NATS (the connection opens in the background); the
+  client reconnects on its own, and the consumer is created as soon as NATS answers and the stream exists. Every
+  30 s it checks that the durable consumer still exists and creates it again if it was deleted. Pulls expire after 10 s with idle heartbeats, so after an outage
+  the consumer pulls again within about 15 s (measured on Docker Compose: 12 s after NATS was back). Events published
+  meanwhile wait in the stream.
+- **A tenant added later** gets its events from the consumer's current position on: older events of that tenant
+  in the stream are not replayed.
+- Tests: [`AuctionEventsConsumerTest`](src/test/java/si/fri/rso/auctions/catalog/events/AuctionEventsConsumerTest.java)
+  against a real NATS with JetStream (Testcontainers, the version the cluster runs).
+
 ## gRPC
 
 catalog-service serves `rso.auctions.catalog.v1.CatalogService` (contract in
@@ -123,7 +156,8 @@ DRAFT ──── submit ────▶ PENDING_REVIEW ──approve──▶ 
 └── edit ── REJECTED ◀── reject                     └─────── not sold ───────┘
 ```
 
-The auction transitions (an auction scheduled, sold, not sold) will come from auction-service events. The statuses
+The auction transitions come from auction-service events ([Events from auction-service](#events-from-auction-service-nats)):
+today an auction scheduled (`AuctionScheduled` → `IN_AUCTION`); sold and not sold follow with bidding. The statuses
 and who sees an item:
 
 | Status | Meaning | Seen by | Seller may change | Seller may delete |
@@ -135,8 +169,10 @@ and who sees an item:
 | `IN_AUCTION` | an auction is scheduled or running | everyone | no | no |
 | `SOLD` | sold in an auction | everyone | no | no |
 
-Deleting an approved item can race with auction-service scheduling an auction for it; the auction step will close
-that gap (auction-service checks the item when it schedules, and catalog refuses to delete an item in an auction).
+Deleting an approved item can race with auction-service scheduling an auction for it: between the auction's
+creation and its event (usually under a second), the item is still `APPROVED` and can be deleted or withdrawn. The
+event then finds no approved item and changes nothing (logged as a warning); closing that gap fully would need a
+reservation over gRPC.
 
 | Endpoint | Who | Result |
 | --- | --- | --- |
@@ -195,8 +231,8 @@ A moderator who also sells cannot review their own item (`403` `OWN_ITEM`); thei
 another moderator reviews them. The seller corrects a rejected item
 (it becomes a draft and keeps the reason, so the seller still sees what to fix) and submits it again, which clears
 the reason. Who reviewed an item and when is stored (`reviewed_by`, `reviewed_at`) but not exposed yet. The queue
-has no paging; a tenant's queue is expected to stay short. Other services will learn of approvals through events
-(outbox to NATS), in a later step.
+has no paging; a tenant's queue is expected to stay short. catalog-service publishes no events of its own yet (the
+stream `CATALOG`, through an outbox table, comes when another service needs them).
 
 ## Public catalog (GraphQL)
 
@@ -326,7 +362,7 @@ The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yam
 | Deployment | the service, with startup, liveness and readiness probes on `/catalog/q/health/*`; replicas spread over nodes |
 | Service | `ClusterIP` with HTTP on 8080 and gRPC on 9000; with release name `catalog-service` it is reachable in its namespace as `catalog-service` |
 | Service `-headless` | headless (no cluster IP), gRPC on 9000 only: `catalog-service-headless` resolves to the pods, for client-side load balancing of gRPC (see [gRPC](#grpc)) |
-| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, Keycloak realm URL and issuer, log levels, JVM heap share) |
+| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, NATS URL, durable consumer name, Keycloak realm URL and issuer, log levels, JVM heap share) |
 | PodDisruptionBudget | only with more than one replica: a node drain takes down at most one replica at a time |
 
 `values.schema.json` validates the values (e.g. tenant ids follow the same rule as in the service), and
@@ -406,6 +442,9 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.datasource.password` | Database password, from a Kubernetes Secret in the cluster | none (Dev Services in dev/test) | runtime |
 | `rso.tenants.ids` | Comma-separated tenant ids (`[a-z]([a-z0-9_]{0,29}[a-z0-9])?`: lower-case letters, digits and `_`, not at the end), env `RSO_TENANTS_IDS` | none in prod, startup fails without it (`avto,tech` in dev/test) | runtime |
 | `quarkus.hibernate-orm.multitenant` | Multitenancy strategy | `SCHEMA` | build time |
+| `rso.nats.url` | NATS server, env `RSO_NATS_URL` | `nats://localhost:4222` (`nats://nats:4222` in the cluster, the full name `nats.rso.svc.cluster.local` from the premium namespace) | runtime |
+| `rso.events.consumer-name` | Durable consumer name of this copy, unique per deployment | `catalog-service` (`catalog-service-premium` for the premium copy) | runtime |
+| `rso.events.retry-delay` | Pause before a failed event is delivered again (times the attempt, at most 1 min), and between looks for the stream | `5s` | runtime |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/catalog` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
 | `quarkus.grpc.server.port` | gRPC port | `9000` (random in tests) | runtime |
@@ -426,7 +465,7 @@ src/main/java/si/fri/rso/auctions/catalog
 ├── persistence    Entities and repositories
 ├── mappers        Entity ↔ DTO mapping
 ├── integrations   Clients for external systems (Azure AI Vision, Blob Storage)
-├── events         NATS JetStream producers and consumers
+├── events         NATS JetStream: the consumer of auction-service's events
 ├── exceptions     Domain exceptions and their HTTP mappers
 ├── security       Roles, the current user, and the tenant check of signed-in users
 └── tenancy        Tenant resolution, schema per tenant, migrations per tenant

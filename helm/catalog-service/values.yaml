@@ -33,6 +33,12 @@ config:
     # a fixed public address (hostname empty) announces its in-cluster URL, while the browser's tokens carry the
     # gateway's address; with a public address set in Keycloak, leave this empty.
     issuer: ""
+  # NATS JetStream: auction-service's events (stream AUCTIONS), read by a durable consumer of this name. Every
+  # deployment that serves other tenants needs its own name, or the deployments share the consumer's messages.
+  nats:
+    url: nats://nats:4222
+  events:
+    consumerName: catalog-service
   # Root log level, and the level of this service's own packages (si.fri.rso).
   logLevel: INFO
   appLogLevel: INFO

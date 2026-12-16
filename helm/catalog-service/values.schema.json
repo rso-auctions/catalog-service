@@ -27,7 +27,7 @@
     },
     "config": {
       "type": "object",
-      "required": ["tenants", "datasource", "oidc", "logLevel", "appLogLevel"],
+      "required": ["tenants", "datasource", "oidc", "nats", "events", "logLevel", "appLogLevel"],
       "properties": {
         "tenants": {
           "description": "Comma-separated tenant ids, same rule as TenantsConfig in the service; empty only in the base values.",
@@ -56,6 +56,24 @@
               "description": "Expected iss of the tokens; empty: as announced by Keycloak at authServerUrl.",
               "type": "string",
               "pattern": "^$|^https?://[^/]+/.+$"
+            }
+          }
+        },
+        "nats": {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": { "url": { "type": "string", "pattern": "^nats://" } }
+        },
+        "events": {
+          "type": "object",
+          "required": ["consumerName"],
+          "additionalProperties": false,
+          "properties": {
+            "consumerName": {
+              "description": "Durable consumer name, unique per deployment.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
             }
           }
         },
