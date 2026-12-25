@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
+import si.fri.rso.auctions.catalog.logging.LogContext;
 import si.fri.rso.auctions.catalog.tenancy.TenantRegistry;
 import si.fri.rso.auctions.catalog.tenancy.UnknownTenantException;
 
@@ -178,8 +179,15 @@ public class AuctionEventsConsumer {
 
   /** One message: subject auction.<tenant>.<type>, payload the event as auction-service stored it. */
   void handle(Message message) {
+    String[] parts = message.getSubject().split("\\.");
+    String tenant = parts.length == 3 && tenants.isKnown(parts[1]) ? parts[1] : null;
+    try (var _ = LogContext.withTenant(tenant)) {
+      handle(message, parts);
+    }
+  }
+
+  private void handle(Message message, String[] parts) {
     String subject = message.getSubject();
-    String[] parts = subject.split("\\.");
     try {
       if (parts.length != 3 || !"auction".equals(parts[0])) {
         throw new MalformedEventException("unexpected subject " + subject);
@@ -204,7 +212,9 @@ public class AuctionEventsConsumer {
       message.ack();
       count(parts[2], "handled");
     } catch (MalformedEventException | UnknownTenantException e) {
-      LOG.errorf("Event %s cannot be handled and is dropped: %s", subject, e.getMessage());
+      // An alert looks for "cannot be handled and is dropped" (platform repository, monitoring/alerting). The sequence
+      // finds the event in the stream: nats stream get AUCTIONS <sequence>.
+      LOG.errorf("Event %s (%s) cannot be handled and is dropped: %s", subject, sequence(message), e.getMessage());
       message.term();
       count(parts[parts.length - 1], "dropped");
     } catch (RuntimeException e) {
@@ -262,5 +272,9 @@ public class AuctionEventsConsumer {
     MalformedEventException(String message) {
       super(message);
     }
+  }
+
+  private static String sequence(Message message) {
+    return message.isJetStream() ? "sequence " + message.metaData().streamSequence() : "no sequence";
   }
 }

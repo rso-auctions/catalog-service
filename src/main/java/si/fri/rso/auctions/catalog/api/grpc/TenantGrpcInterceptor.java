@@ -8,6 +8,7 @@ import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 import io.grpc.Status;
 import jakarta.enterprise.context.ApplicationScoped;
+import si.fri.rso.auctions.catalog.logging.LogContext;
 import si.fri.rso.auctions.catalog.tenancy.TenantRegistry;
 
 /**
@@ -35,7 +36,11 @@ public class TenantGrpcInterceptor implements ServerInterceptor {
       // The value is not echoed back: it is client input of arbitrary length.
       return reject(call, "Unknown tenant in x-tenant-id.");
     }
-    Context context = Context.current().withValue(GrpcTenant.CURRENT, tenantId);
+    String requestId = headers.get(GrpcTenant.REQUEST_ID_HEADER);
+    Context context =
+        Context.current()
+            .withValue(GrpcTenant.CURRENT, tenantId)
+            .withValue(GrpcTenant.REQUEST_ID, LogContext.isValidRequestId(requestId) ? requestId : null);
     return Contexts.interceptCall(context, call, headers, next);
   }
 

@@ -111,6 +111,19 @@ counts the events from auction-service by `type` and `result`: `handled`, `retri
 `dropped` (malformed). Dashboards and the setup are in
 [`platform`](https://github.com/rso-auctions/platform#monitoring).
 
+## Logging
+
+Outside dev mode and tests every log line is a JSON object on the console, collected into Loki
+([`platform`](https://github.com/rso-auctions/platform#logs-and-alerts)). Its `mdc` holds what
+[`LogContext`](src/main/java/si/fri/rso/auctions/catalog/logging/LogContext.java) knows about the current work:
+
+- `tenant`, set wherever the current tenant is set, also outside requests;
+- `requestId`, the gateway's `X-Request-Id`. A request without a valid one gets a new id. It is also in the answer.
+
+A gRPC call from auction-service brings the id in the metadata `x-request-id`, so one id finds the request in both
+services. An alert looks for the text of the line about a dropped event (`AuctionEventsConsumer`). Change the rule in
+`platform` together with the line.
+
 ## gRPC
 
 catalog-service serves `rso.auctions.catalog.v1.CatalogService` (contract in
@@ -478,6 +491,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 ```
 src/main/java/si/fri/rso/auctions/catalog
 ├── api            REST, GraphQL (api/graphql) and gRPC (api/grpc) inbound adapters, OpenAPI specs in api/specs
+├── logging        Tenant and request id for every log line
 ├── lib/dto        API data transfer objects
 ├── service        Business logic (interfaces + impl)
 ├── persistence    Entities and repositories
