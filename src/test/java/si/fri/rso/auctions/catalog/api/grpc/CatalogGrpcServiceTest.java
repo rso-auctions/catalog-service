@@ -39,9 +39,8 @@ class CatalogGrpcServiceTest {
 
   @Test
   void returnsItemOfTheTenant() throws SQLException {
-    UUID id =
-        ItemRows.insert(
-            dataSource, "avto", "seller-1", "Golf", "APPROVED", "https://img.example/golf.jpg");
+    UUID photoId = UUID.randomUUID();
+    UUID id = ItemRows.insert(dataSource, "avto", "seller-1", "Golf", "APPROVED", photoId);
 
     ItemForAuction item = call("avto", id.toString());
 
@@ -50,7 +49,8 @@ class CatalogGrpcServiceTest {
     assertEquals("Golf", item.getTitle());
     assertEquals("VEHICLES", item.getCategoryCode());
     assertEquals(ItemStatus.ITEM_STATUS_APPROVED, item.getStatus());
-    assertEquals("https://img.example/golf.jpg", item.getThumbnailUrl());
+    assertEquals(
+        "/catalog/api/v1/items/" + id + "/photos/" + photoId + "/thumbnail", item.getThumbnailUrl());
   }
 
   @Test

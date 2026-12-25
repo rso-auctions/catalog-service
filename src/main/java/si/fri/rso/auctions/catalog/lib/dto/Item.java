@@ -21,7 +21,11 @@ public record Item(
     @Schema(required = true, examples = "8e3d4f50-483a-44d5-8b21-dab0b533e64b") UUID categoryId,
     @Schema(required = true, examples = "VEHICLES") String categoryCode,
     @Schema(required = true) ItemStatus status,
-    @Schema(description = "Public URL of the thumbnail; null without a photo") String thumbnailUrl,
+    @Schema(
+            description = "Path of the photo's thumbnail (400 px); null without a photo",
+            examples = "/catalog/api/v1/items/3f1c2a9e-5b7d-4e8f-9a01-23456789abcd/photos/0f8fad5b-d9cb-469f-a165-70867728950e/thumbnail")
+        String thumbnailUrl,
+    @Schema(description = "Path of the photo in full view (1600 px); null without a photo") String photoUrl,
     @Schema(description = "Why a moderator rejected the item; set only while it is rejected or edited after that")
         String rejectionReason,
     @Schema(description = "When the seller last submitted the item for review") Instant submittedAt,

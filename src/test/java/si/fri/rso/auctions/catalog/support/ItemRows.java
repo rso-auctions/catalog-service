@@ -21,13 +21,13 @@ public final class ItemRows {
   private ItemRows() {}
 
   public static UUID insert(
-      AgroalDataSource dataSource, String tenantId, String sellerId, String title, String status, String thumbnailUrl)
+      AgroalDataSource dataSource, String tenantId, String sellerId, String title, String status, UUID photoId)
       throws SQLException {
     UUID id = UUID.randomUUID();
     String sql =
         "insert into "
             + TenantRegistry.schemaFor(tenantId)
-            + ".items (id, seller_id, title, category_id, status, thumbnail_url, created_at, updated_at, version)"
+            + ".items (id, seller_id, title, category_id, status, photo_id, created_at, updated_at, version)"
             + " values (?, ?, ?, ?, ?, ?, now(), now(), 0)";
     try (Connection connection = dataSource.getConnection();
         PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -36,7 +36,7 @@ public final class ItemRows {
       statement.setString(3, title);
       statement.setObject(4, VEHICLES);
       statement.setString(5, status);
-      statement.setString(6, thumbnailUrl);
+      statement.setObject(6, photoId);
       statement.executeUpdate();
     }
     return id;

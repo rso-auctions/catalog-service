@@ -13,6 +13,8 @@
         <contracts.version>0.1.0</contracts.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <jnats.version>2.27.0</jnats.version>
+        <azure-storage-blob.version>12.37.3</azure-storage-blob.version>
+        <azure-core-http-jdk-httpclient.version>1.4.0</azure-core-http-jdk-httpclient.version>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
@@ -124,6 +126,23 @@
             <groupId>io.nats</groupId>
             <artifactId>jnats</artifactId>
             <version>${jnats.version}</version>
+        </dependency>
+        <!-- Azure Blob Storage: photos of items. Over the JDK's HTTP client, so the SDK brings no Netty of its own. -->
+        <dependency>
+            <groupId>com.azure</groupId>
+            <artifactId>azure-storage-blob</artifactId>
+            <version>${azure-storage-blob.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.azure</groupId>
+                    <artifactId>azure-core-http-netty</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.azure</groupId>
+            <artifactId>azure-core-http-jdk-httpclient</artifactId>
+            <version>${azure-core-http-jdk-httpclient.version}</version>
         </dependency>
         <dependency>
             <groupId>io.quarkus</groupId>

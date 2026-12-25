@@ -8,7 +8,7 @@ photos and listing moderation. Other services reach it via REST and GraphQL (fro
 and NATS JetStream events.
 
 > Status: items, moderation, the public catalog (GraphQL), gRPC for auction-service and the events of auctions work.
-> Photos come next.
+> Photos are stored and served; the function that makes their sizes comes next.
 
 ## Tech stack
 
@@ -43,6 +43,7 @@ The service starts on <http://localhost:8081/catalog>. Useful endpoints:
 | --- | --- |
 | `GET /catalog/api/v1/categories` | All categories of the tenant |
 | `POST /catalog/api/v1/items`, `GET/PUT/DELETE /catalog/api/v1/items/{id}`, `POST /catalog/api/v1/items/{id}/submit`, `GET /catalog/api/v1/me/items` | Items (see [Items](#items)) |
+| `PUT /catalog/api/v1/items/{id}/photo`, `GET /catalog/api/v1/items/{id}/photos/{photoId}/{size}` | Photos (see [Photos](#photos)) |
 | `POST /catalog/graphql`, `GET /catalog/graphql/schema.graphql` | Public catalog over GraphQL (see [Public catalog](#public-catalog-graphql)) |
 | `GET /catalog/api/v1/moderation/items`, `POST /catalog/api/v1/moderation/items/{id}/approve` and `/reject` | Moderation (see [Moderation](#moderation)) |
 | `/catalog/q/health/live` | Liveness probe |
@@ -237,7 +238,7 @@ the seller deletes the item whatever changed in it.
 | `409` | `ITEM_NOT_EDITABLE` | the seller may not change or delete the item in its status (table above) |
 | `409` | `INVALID_STATUS_TRANSITION` | the life cycle does not allow it, e.g. submitting an item twice or approving a draft |
 | `409` | `VERSION_CONFLICT` | the item changed since the version the request was based on |
-| `415` | `UNSUPPORTED_MEDIA_TYPE` | the body is not `application/json` |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | the endpoint does not accept the body's `Content-Type` |
 
 Missing or invalid tokens (`401`) and missing roles (`403`) come without a body, from Quarkus security.
 
@@ -247,6 +248,56 @@ change); the resources only check the role. `Location` headers carry the public 
 scheme from `X-Forwarded-Proto` (and the port from `X-Forwarded-Port`). Through the gateway only the gateway sets
 them; a caller that reaches the pod directly can set them too, but that changes only the addresses in its own
 responses. The OpenAPI document marks the operations that need a token (`bearer`).
+
+## Photos
+
+An item has at most one photo. It is part of what a moderator reviews, so it changes only while the item is a draft or
+rejected.
+
+```
+seller ──PUT photo──▶ catalog-service ──▶ container photos (original, private)
+                                              │ event: new blob
+                                              ▼
+                                        thumbnail function
+                                              │
+browser ◀──GET──── catalog-service ◀── container photo-versions (thumbnail, large)
+```
+
+| Endpoint | Who | Result |
+| --- | --- | --- |
+| `PUT /api/v1/items/{id}/photo?version=` with the image as the body | the item's seller | `200` with the item; JPEG, PNG or WebP, at most 5 MB |
+| `GET /api/v1/items/{id}/photos/{photoId}/{size}`, size `thumbnail` or `large` | anyone with the address | the image; the addresses are in the item (`thumbnailUrl`, `photoUrl`) |
+
+- **The original is never shown.** Phones write the place where a photo was taken into the file. The function writes
+  new files without it, and only those have an address. Until they exist (usually seconds) the address answers `404`
+  `PHOTO_NOT_READY`.
+- **Browsers read through this service**, not from storage: both containers are private, and the tenant from the host is
+  the first part of every blob's name, so one tenant's address finds nothing on another tenant's host. The addresses
+  need no token, since pages load images without one. For an item that is not public they are known only to those who
+  see the item (random ids).
+- **A new photo gets a new id**, so an address never changes its content and browsers keep it for a year.
+- **The type is recognized by the content**, not by the `Content-Type` header.
+- **Order of writes.** The service checks that the seller may change the item, stores the file, then changes the item. If
+  the item changed meanwhile, the file is deleted again. A replaced or deleted photo is deleted after the transaction
+  commits, in the background. If that fails, a warning is logged and an unused file stays in storage.
+- **Without storage** (not configured, or down) photos answer `503` `PHOTOS_UNAVAILABLE` and everything else works. One
+  call to storage takes at most 7 s, with one retry. An upload makes one or two.
+- **Limits in one pod:** 8 uploads at a time, since each holds the whole photo in memory, and 40 downloads, so that slow
+  storage cannot take all worker threads. Above that the answer is `503` `PHOTOS_BUSY` with `Retry-After`, at once.
+- **A damaged file** passes if its first bytes are those of an image. The function then cannot make the sizes, and the
+  address keeps answering `404`. The seller sees that in the list of items and can choose another photo.
+
+| Status | Code | When |
+| --- | --- | --- |
+| `400` | `INVALID_PHOTO` | the body is no JPEG, PNG or WebP, or is bigger than 5 MB (above 10 MB Quarkus answers `413` without a code) or did not arrive whole |
+| `404` | `PHOTO_NOT_READY` | the sizes are not made yet, or there is no such photo |
+| `503` | `PHOTOS_UNAVAILABLE` | Blob Storage does not answer |
+| `503` | `PHOTOS_BUSY` | too many photos at once in this pod; try again after `Retry-After` seconds |
+
+Tests: `PhotoResourceTest` against [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite), the
+emulator of Blob Storage (Testcontainers), `PhotoStorageDownTest` and `PhotoStorageHangsTest` (storage that accepts a
+connection and never answers). In dev mode the service uses Azurite on
+`localhost:10000`, which Docker Compose in `platform` runs.
 
 ## Moderation
 
@@ -399,7 +450,9 @@ The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yam
 `values.schema.json` validates the values (e.g. tenant ids follow the same rule as in the service), and
 `image.tag` is required, so a deployment never falls back to an unknown image.
 
-The database password is not part of the chart: it comes from an existing Secret (`catalog-db`, key `password`).
+The database password is not part of the chart: it comes from an existing Secret (`catalog-db`, key `password`). So does
+the connection string of the storage account for [photos](#photos) (`photosSecret`; without it the service runs without
+photos).
 The database itself (the `catalog-db` service and Secret) is deployed from the
 [`platform`](https://github.com/rso-auctions/platform) repository.
 
@@ -476,6 +529,9 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `rso.nats.url` | NATS server, env `RSO_NATS_URL` | `nats://localhost:4222` (`nats://nats:4222` in the cluster, the full name `nats.rso.svc.cluster.local` from the premium namespace) | runtime |
 | `rso.events.consumer-name` | Durable consumer name of this copy, unique per deployment | `catalog-service` (`catalog-service-premium` for the premium copy) | runtime |
 | `rso.events.retry-delay` | Pause before a failed event is delivered again (times the attempt, at most 1 min), and between looks for the stream | `5s` | runtime |
+| `rso.photos.connection-string` | Storage account for photos, from a Kubernetes Secret in the cluster, env `RSO_PHOTOS_CONNECTION_STRING` | none in prod, photos answer `503` without it (Azurite on `localhost:10000` in dev) | runtime |
+| `rso.photos.originals-container`, `rso.photos.versions-container` | Containers for uploads and for the function's output | `photos`, `photo-versions` | runtime |
+| `rso.photos.max-size-bytes` | Biggest accepted photo | `5242880` (5 MB) | runtime |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/catalog` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
 | `quarkus.grpc.server.port` | gRPC port | `9000` (random in tests) | runtime |
@@ -496,6 +552,7 @@ src/main/java/si/fri/rso/auctions/catalog
 ├── lib/dto        API data transfer objects
 ├── service        Business logic (interfaces + impl)
 ├── persistence    Entities and repositories
+├── photos         Photos in Azure Blob Storage
 ├── mappers        Entity ↔ DTO mapping
 ├── events         NATS JetStream: the consumer of auction-service's events
 ├── exceptions     Domain exceptions and their HTTP mappers

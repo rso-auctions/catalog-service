@@ -59,7 +59,7 @@ class GrpcLoggingTest {
   @Test
   void aFailureIsLoggedWithTenantAndRequestId() {
     // Without its repositories the service fails with an exception nobody expects.
-    QuarkusMock.installMockForType(new ItemServiceImpl(null, null, null, null), ItemServiceImpl.class);
+    QuarkusMock.installMockForType(new ItemServiceImpl(null, null, null, null, null, null), ItemServiceImpl.class);
     String requestId = UUID.randomUUID().toString();
     Metadata headers = new Metadata();
     headers.put(TENANT, "avto");

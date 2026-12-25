@@ -1,6 +1,7 @@
 package si.fri.rso.auctions.catalog.service.impl;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.util.List;
@@ -22,7 +23,10 @@ import si.fri.rso.auctions.catalog.persistence.models.ItemEntity;
 import si.fri.rso.auctions.catalog.persistence.models.ItemState;
 import si.fri.rso.auctions.catalog.security.CurrentUser;
 import si.fri.rso.auctions.catalog.security.Roles;
+import si.fri.rso.auctions.catalog.photos.PhotoKey;
+import si.fri.rso.auctions.catalog.photos.PhotoRemoved;
 import si.fri.rso.auctions.catalog.service.ItemService;
+import si.fri.rso.auctions.catalog.tenancy.TenantContext;
 
 /**
  * Default implementation of {@link ItemService}. Transactional, so it does not rely on a REST request for its
@@ -37,16 +41,22 @@ public class ItemServiceImpl implements ItemService {
   private final CategoryRepository categoryRepository;
   private final ItemMapper itemMapper;
   private final CurrentUser currentUser;
+  private final TenantContext tenantContext;
+  private final Event<PhotoRemoved> photoRemovedEvent;
 
   public ItemServiceImpl(
       ItemRepository itemRepository,
       CategoryRepository categoryRepository,
       ItemMapper itemMapper,
-      CurrentUser currentUser) {
+      CurrentUser currentUser,
+      TenantContext tenantContext,
+      Event<PhotoRemoved> photoRemovedEvent) {
     this.itemRepository = itemRepository;
     this.categoryRepository = categoryRepository;
     this.itemMapper = itemMapper;
     this.currentUser = currentUser;
+    this.tenantContext = tenantContext;
+    this.photoRemovedEvent = photoRemovedEvent;
   }
 
   @Override
@@ -80,20 +90,24 @@ public class ItemServiceImpl implements ItemService {
 
   @Override
   public Item update(UUID itemId, ItemUpdateRequest request) {
-    ItemEntity item = ownItem(itemId);
-    if (!item.getStatus().isEditableBySeller()) {
-      throw new ItemNotEditableException(itemId, item.getStatus());
-    }
-    item.requireVersion(request.version());
+    ItemEntity item = editableItem(itemId, request.version());
     item.setTitle(request.title());
     item.setDescription(request.description());
     item.setCategory(category(request.categoryId()));
-    // A rejected item that the seller corrects goes back to draft and has to be submitted again.
-    if (item.getStatus() == ItemState.REJECTED) {
-      item.moveTo(ItemState.DRAFT);
-    }
-    itemRepository.flush();
-    return itemMapper.toDto(item);
+    return corrected(item);
+  }
+
+  @Override
+  public void requireEditable(UUID itemId, long version) {
+    editableItem(itemId, version);
+  }
+
+  @Override
+  public Item setPhoto(UUID itemId, long version, UUID photoId) {
+    ItemEntity item = editableItem(itemId, version);
+    photoRemoved(item);
+    item.setPhotoId(photoId);
+    return corrected(item);
   }
 
   @Override
@@ -119,6 +133,34 @@ public class ItemServiceImpl implements ItemService {
       throw new ItemNotEditableException(itemId, item.getStatus());
     }
     itemRepository.delete(item);
+    photoRemoved(item);
+  }
+
+  /** Has the item's photo, if any, deleted when this transaction commits. */
+  private void photoRemoved(ItemEntity item) {
+    if (item.getPhotoId() != null) {
+      String tenantId = tenantContext.getTenantId().orElseThrow();
+      photoRemovedEvent.fire(new PhotoRemoved(new PhotoKey(tenantId, item.getId(), item.getPhotoId())));
+    }
+  }
+
+  /** A rejected item that the seller corrects goes back to draft and has to be submitted again. */
+  private Item corrected(ItemEntity item) {
+    if (item.getStatus() == ItemState.REJECTED) {
+      item.moveTo(ItemState.DRAFT);
+    }
+    itemRepository.flush();
+    return itemMapper.toDto(item);
+  }
+
+  /** The item if the current user is its seller, may change it, and has seen its latest version. */
+  private ItemEntity editableItem(UUID itemId, long version) {
+    ItemEntity item = ownItem(itemId);
+    if (!item.getStatus().isEditableBySeller()) {
+      throw new ItemNotEditableException(itemId, item.getStatus());
+    }
+    item.requireVersion(version);
+    return item;
   }
 
   /** The item if the current user may see it; otherwise it does not exist for them. */

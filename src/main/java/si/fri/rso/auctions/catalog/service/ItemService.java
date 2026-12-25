@@ -57,6 +57,16 @@ public interface ItemService {
   Item update(UUID itemId, ItemUpdateRequest request);
 
   /**
+   * Checks that the signed-in seller could change the item now; throws like {@link #update} otherwise.
+   *
+   * @param version the item's version the change is based on
+   */
+  void requireEditable(UUID itemId, long version);
+
+  /** Gives the item an already stored photo; throws like {@link #update}. The photo it had is deleted. */
+  Item setPhoto(UUID itemId, long version, UUID photoId);
+
+  /**
    * Submits the seller's draft for review by a moderator.
    *
    * @throws ItemNotFoundException if there is no such item or the user may not see it

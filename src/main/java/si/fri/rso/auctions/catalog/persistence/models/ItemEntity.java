@@ -47,9 +47,9 @@ public class ItemEntity extends BaseEntity {
   @Column(name = "status", nullable = false, length = 24)
   private ItemState status = ItemState.DRAFT;
 
-  @Size(max = 1024)
-  @Column(name = "thumbnail_url", length = 1024)
-  private String thumbnailUrl;
+  /** The photo in Blob Storage; null without one. Every upload gets a new id, so its URLs never change content. */
+  @Column(name = "photo_id")
+  private UUID photoId;
 
   /** Why the moderator rejected the item; cleared when it is submitted again. */
   @Size(max = 1000)
@@ -192,12 +192,12 @@ public class ItemEntity extends BaseEntity {
   }
 
 
-  public String getThumbnailUrl() {
-    return thumbnailUrl;
+  public UUID getPhotoId() {
+    return photoId;
   }
 
-  public void setThumbnailUrl(String thumbnailUrl) {
-    this.thumbnailUrl = thumbnailUrl;
+  public void setPhotoId(UUID photoId) {
+    this.photoId = photoId;
   }
 
   public String getRejectionReason() {

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["replicaCount", "image", "config", "databaseSecret", "jvm", "resources", "probes"],
+  "required": ["replicaCount", "image", "config", "databaseSecret", "photosSecret", "jvm", "resources", "probes"],
   "properties": {
     "replicaCount": { "type": "integer", "minimum": 1 },
     "image": {
@@ -87,6 +87,15 @@
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "passwordKey": { "type": "string", "minLength": 1 }
+      }
+    },
+    "photosSecret": {
+      "type": "object",
+      "required": ["name", "connectionStringKey"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "connectionStringKey": { "type": "string", "minLength": 1 }
       }
     },
     "jvm": {

@@ -53,6 +53,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.databaseSecret.name }}
                   key: {{ .Values.databaseSecret.passwordKey }}
+            {{- if .Values.photosSecret.name }}
+            - name: RSO_PHOTOS_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.photosSecret.name }}
+                  key: {{ .Values.photosSecret.connectionStringKey }}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

@@ -17,5 +17,6 @@ public record CatalogItem(
     String description,
     @NonNull Category category,
     @NonNull PublicItemStatus status,
-    @Description("Public URL of the thumbnail; null without a photo") String thumbnailUrl,
+    @Description("Path of the photo's thumbnail (400 px); null without a photo") String thumbnailUrl,
+    @Description("Path of the photo in full view (1600 px); null without a photo") String photoUrl,
     @Description("When a moderator approved the item") Instant approvedAt) {}

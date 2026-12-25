@@ -8,17 +8,23 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.NotSupportedException;
 import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.stream.Collectors;
+import org.jboss.logging.Logger;
 import org.jboss.resteasy.reactive.RestResponse;
 import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 import si.fri.rso.auctions.catalog.exceptions.BlankRejectionReasonException;
 import si.fri.rso.auctions.catalog.exceptions.InvalidItemTransitionException;
+import si.fri.rso.auctions.catalog.exceptions.InvalidPhotoException;
 import si.fri.rso.auctions.catalog.exceptions.ItemNotEditableException;
 import si.fri.rso.auctions.catalog.exceptions.ItemNotFoundException;
 import si.fri.rso.auctions.catalog.exceptions.ItemVersionConflictException;
 import si.fri.rso.auctions.catalog.exceptions.NotItemOwnerException;
+import si.fri.rso.auctions.catalog.exceptions.PhotoStorageException;
 import si.fri.rso.auctions.catalog.exceptions.OwnItemReviewException;
+import si.fri.rso.auctions.catalog.exceptions.PhotosBusyException;
 import si.fri.rso.auctions.catalog.exceptions.UnknownCategoryException;
 import si.fri.rso.auctions.catalog.lib.dto.ErrorResponse;
 
@@ -27,6 +33,8 @@ import si.fri.rso.auctions.catalog.lib.dto.ErrorResponse;
  * the API: clients branch on them, so they do not change.
  */
 public class ApiExceptionMappers {
+
+  private static final Logger LOG = Logger.getLogger(ApiExceptionMappers.class);
 
   @ServerExceptionMapper
   public RestResponse<ErrorResponse> itemNotFound(ItemNotFoundException e) {
@@ -68,6 +76,30 @@ public class ApiExceptionMappers {
   @ServerExceptionMapper
   public RestResponse<ErrorResponse> unknownCategory(UnknownCategoryException e) {
     return error(RestResponse.Status.BAD_REQUEST, "UNKNOWN_CATEGORY", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> invalidPhoto(InvalidPhotoException e) {
+    return error(RestResponse.Status.BAD_REQUEST, "INVALID_PHOTO", e.getMessage());
+  }
+
+  /** Logged here, once per request: clients learn only that photos do not work right now. */
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> photoStorage(PhotoStorageException e) {
+    LOG.errorf(e, "Photos are unavailable");
+    return error(
+        RestResponse.Status.SERVICE_UNAVAILABLE,
+        "PHOTOS_UNAVAILABLE",
+        "Photos cannot be stored or read right now. Try again in a minute.");
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> photosBusy(PhotosBusyException e) {
+    return RestResponse.ResponseBuilder.create(
+            RestResponse.Status.SERVICE_UNAVAILABLE, new ErrorResponse("PHOTOS_BUSY", e.getMessage()))
+        .type(MediaType.APPLICATION_JSON_TYPE)
+        .header(HttpHeaders.RETRY_AFTER, 2)
+        .build();
   }
 
   /**
@@ -117,7 +149,7 @@ public class ApiExceptionMappers {
 
   @ServerExceptionMapper
   public RestResponse<ErrorResponse> unsupportedMediaType(NotSupportedException e) {
-    return error(RestResponse.Status.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "The body must be JSON.");
+    return error(RestResponse.Status.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", "This endpoint does not accept the body's Content-Type.");
   }
 
   /** "title: must not be blank", without the method and parameter names of the path. */

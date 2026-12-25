@@ -48,6 +48,12 @@ databaseSecret:
   name: catalog-db
   passwordKey: password
 
+# Connection string of the storage account for photos, from an existing Secret. Empty name: the service runs without
+# photos (they answer 503).
+photosSecret:
+  name: ""
+  connectionStringKey: connection-string
+
 jvm:
   # Share of the container memory limit the heap may use (image default is 80). The rest is left for
   # metaspace, code cache, threads and Netty buffers.

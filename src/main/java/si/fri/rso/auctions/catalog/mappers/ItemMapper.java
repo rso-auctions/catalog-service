@@ -12,19 +12,24 @@ import si.fri.rso.auctions.catalog.persistence.models.ItemEntity;
 import si.fri.rso.auctions.catalog.persistence.models.ItemState;
 
 /** Maps items between the persistence and service representations. */
-@Mapper(config = CommonMapperConfig.class, uses = CategoryMapper.class)
+@Mapper(config = CommonMapperConfig.class, uses = {CategoryMapper.class, PhotoUrls.class})
 public interface ItemMapper {
 
   @Mapping(target = "categoryCode", source = "category.code")
+  @Mapping(target = "thumbnailUrl", source = "entity", qualifiedByName = "thumbnailUrl")
   ItemForAuction toItemForAuction(ItemEntity entity);
 
   @Mapping(target = "categoryId", source = "category.id")
   @Mapping(target = "categoryCode", source = "category.code")
+  @Mapping(target = "thumbnailUrl", source = "entity", qualifiedByName = "thumbnailUrl")
+  @Mapping(target = "photoUrl", source = "entity", qualifiedByName = "photoUrl")
   Item toDto(ItemEntity entity);
 
   List<Item> toDtos(List<ItemEntity> entities);
 
   @Mapping(target = "approvedAt", source = "reviewedAt")
+  @Mapping(target = "thumbnailUrl", source = "entity", qualifiedByName = "thumbnailUrl")
+  @Mapping(target = "photoUrl", source = "entity", qualifiedByName = "photoUrl")
   CatalogItem toCatalogItem(ItemEntity entity);
 
   List<CatalogItem> toCatalogItems(List<ItemEntity> entities);

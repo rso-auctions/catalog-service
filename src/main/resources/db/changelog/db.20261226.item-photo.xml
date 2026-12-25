@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        The item's photo in Blob Storage; its URLs are derived from the id. Replaces thumbnail_url, which nothing ever
+        wrote. Dropping it at once is safe only because no deployed version reads it yet.
+    -->
+    <changeSet id="20261226-1" author="rso-auctions">
+        <addColumn tableName="items">
+            <column name="photo_id" type="uuid"/>
+        </addColumn>
+        <dropColumn tableName="items" columnName="thumbnail_url"/>
+    </changeSet>
+</databaseChangeLog>

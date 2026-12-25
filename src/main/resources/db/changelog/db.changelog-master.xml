@@ -9,4 +9,5 @@
     <include file="db.20261215.item-review.xml" relativeToChangelogFile="true"/>
     <include file="db.20261215.catalog-index.xml" relativeToChangelogFile="true"/>
     <include file="db.20261225.item-auction.xml" relativeToChangelogFile="true"/>
+    <include file="db.20261226.item-photo.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>
