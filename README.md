@@ -7,8 +7,8 @@ Microservice of the [RSO Auctions](https://github.com/rso-auctions) platform. It
 photos and listing moderation. Other services reach it via REST and GraphQL (frontend), gRPC (auction-service)
 and NATS JetStream events.
 
-> Status: walking skeleton. Categories are read from PostgreSQL and auction-service can read items over gRPC; the
-> item API, photos and moderation come next.
+> Status: items, moderation, the public catalog (GraphQL), gRPC for auction-service and the events of auctions work.
+> Photos come next.
 
 ## Tech stack
 
@@ -491,12 +491,12 @@ Build-time properties are fixed when the image is built; changing them needs a n
 ```
 src/main/java/si/fri/rso/auctions/catalog
 ├── api            REST, GraphQL (api/graphql) and gRPC (api/grpc) inbound adapters, OpenAPI specs in api/specs
+├── metrics        The service's own Prometheus metrics
 ├── logging        Tenant and request id for every log line
 ├── lib/dto        API data transfer objects
 ├── service        Business logic (interfaces + impl)
 ├── persistence    Entities and repositories
 ├── mappers        Entity ↔ DTO mapping
-├── integrations   Clients for external systems (Azure AI Vision, Blob Storage)
 ├── events         NATS JetStream: the consumer of auction-service's events
 ├── exceptions     Domain exceptions and their HTTP mappers
 ├── security       Roles, the current user, and the tenant check of signed-in users
