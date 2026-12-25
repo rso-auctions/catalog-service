@@ -8,6 +8,8 @@ import io.nats.client.JetStreamApiException;
 import io.nats.client.Message;
 import io.nats.client.MessageConsumer;
 import io.nats.client.StreamContext;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.nats.client.api.AckPolicy;
 import io.nats.client.api.ConsumerConfiguration;
 import io.nats.client.api.DeliverPolicy;
@@ -57,6 +59,7 @@ public class AuctionEventsConsumer {
   private final TenantRegistry tenants;
   private final ItemAuctionEvents items;
   private final ObjectMapper json;
+  private final MeterRegistry metrics;
   private final String consumerName;
   private final Duration retryDelay;
 
@@ -69,12 +72,14 @@ public class AuctionEventsConsumer {
       TenantRegistry tenants,
       ItemAuctionEvents items,
       ObjectMapper json,
+      MeterRegistry metrics,
       @ConfigProperty(name = "rso.events.consumer-name") String consumerName,
       @ConfigProperty(name = "rso.events.retry-delay") Duration retryDelay) {
     this.nats = nats;
     this.tenants = tenants;
     this.items = items;
     this.json = json;
+    this.metrics = metrics;
     this.consumerName = consumerName;
     this.retryDelay = retryDelay;
   }
@@ -87,6 +92,11 @@ public class AuctionEventsConsumer {
   }
 
   void onStart(@Observes StartupEvent event) {
+    // Counters exist from the start, at 0: Prometheus would not see the first increase of one that appears at 1.
+    for (String result : List.of("handled", "retried", "dropped")) {
+      TYPES.forEach(type -> counter(type, result));
+      counter("other", result);
+    }
     // The stream is created by auction-service; until it exists (or NATS is reachable) keep trying in the background.
     starter = Thread.ofVirtual().name("auction-events-start").start(this::startWhenStreamExists);
   }
@@ -161,9 +171,8 @@ public class AuctionEventsConsumer {
                 // could overtake its start, or the next auction's start the end of the previous one.
                 .maxAckPending(1)
                 .build());
-    // Pulls expire after
-    // 10 s with idle heartbeats: after NATS was away the client notices the missing heartbeats and pulls again
-    // within about 15 s (the default of 30 s took about 40 s).
+    // Pulls expire after 10 s with idle heartbeats: after NATS was away the client notices the missing heartbeats and
+    // pulls again within about 15 s (the default of 30 s took about 40 s).
     return context.consume(ConsumeOptions.builder().batchSize(10).expiresIn(10_000).build(), this::handle);
   }
 
@@ -193,9 +202,11 @@ public class AuctionEventsConsumer {
         }
       }
       message.ack();
+      count(parts[2], "handled");
     } catch (MalformedEventException | UnknownTenantException e) {
       LOG.errorf("Event %s cannot be handled and is dropped: %s", subject, e.getMessage());
       message.term();
+      count(parts[parts.length - 1], "dropped");
     } catch (RuntimeException e) {
       long attempt = message.isJetStream() ? message.metaData().deliveredCount() : 1;
       Duration delay = retryDelay.multipliedBy(Math.min(attempt, 12));
@@ -208,7 +219,16 @@ public class AuctionEventsConsumer {
         LOG.warnf("Event %s failed (attempt %d, %s); delivered again in %s", subject, attempt, e, delay);
       }
       message.nakWithDelay(delay);
+      count(parts[parts.length - 1], "retried");
     }
+  }
+
+  private void count(String type, String result) {
+    counter(TYPES.contains(type) ? type : "other", result).increment();
+  }
+
+  private Counter counter(String type, String result) {
+    return metrics.counter("catalog.auction.events", "type", type, "result", result);
   }
 
   private JsonNode parse(byte[] data) {

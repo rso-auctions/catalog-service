@@ -103,6 +103,14 @@ Other events of the stream (every bid) are not delivered to this service at all.
 - Tests: [`AuctionEventsConsumerTest`](src/test/java/si/fri/rso/auctions/catalog/events/AuctionEventsConsumerTest.java)
   against a real NATS with JetStream (Testcontainers, the version the cluster runs).
 
+## Metrics
+
+`GET /catalog/q/metrics` answers in the Prometheus format, only inside the cluster (the gateway blocks `/q/` paths).
+Besides what Quarkus measures itself (HTTP requests, gRPC calls, JVM, connection pool), `catalog_auction_events_total`
+counts the events from auction-service by `type` and `result`: `handled`, `retried` (failed, delivered again) and
+`dropped` (malformed). Dashboards and the setup are in
+[`platform`](https://github.com/rso-auctions/platform#monitoring).
+
 ## gRPC
 
 catalog-service serves `rso.auctions.catalog.v1.CatalogService` (contract in
