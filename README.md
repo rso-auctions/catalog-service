@@ -69,25 +69,35 @@ in a transaction of the event's tenant:
 
 | Event (subject) | Change | Repeated or late |
 | --- | --- | --- |
-| `AuctionScheduled` (`auction.<tenant>.AuctionScheduled`) | the item `APPROVED` → `IN_AUCTION` | already `IN_AUCTION`: nothing; deleted meanwhile (no item): nothing, logged; any other status: nothing, logged |
+| `AuctionScheduled` (`auction.<tenant>.AuctionScheduled`) | the item `APPROVED` → `IN_AUCTION` | the same auction again: nothing, also when it is over by now; deleted meanwhile (no item): nothing, logged; any other status: nothing, logged |
+| `AuctionEnded` | outcome `SOLD`: `IN_AUCTION` → `SOLD`; `NO_BIDS` or `RESERVE_NOT_MET`: back to `APPROVED`, the seller can auction it again | the same auction again, or an earlier one while the next is running: nothing |
 
+Other events of the stream (every bid) are not delivered to this service at all.
+
+- **Which auction.** An unsold item can be auctioned again, so its status alone cannot tell a repeated event of the
+  previous auction from the current one. The item therefore remembers its latest auction (`items.auction_id`): the
+  same auction's start, or another auction's end, changes nothing.
+- **In order.** The consumer takes one event at a time, over all replicas (`maxAckPending` 1). An event that failed
+  and waits for its next attempt holds back the ones after it, so the end of an auction never overtakes its start.
+  The price is that one event that keeps failing stops all of them; every tenth attempt is logged as an error.
 - **Only its own tenants.** The consumer's subject filter lists the tenants of this copy
-  (`auction.avto.AuctionScheduled`, …), and an event whose payload names another tenant than its subject is dropped.
+  (`auction.avto.AuctionScheduled`, `auction.avto.AuctionEnded`, …), and an event whose payload names another tenant than its subject is dropped.
   The premium copy has a consumer of its own name (`catalog-service-premium`): copies sharing one durable consumer
   would split its messages between them.
 - **At least once, idempotent.** An event is acknowledged only after its transaction commits; a crash in between
   delivers it again, and the handler changes nothing the second time. A passing failure (the database is down) is
   delivered again after a pause that grows with each attempt (`rso.events.retry-delay`, 5 s, times the attempt, at
-  most 1 min), without a limit: dropping the event would leave the item in the wrong status for good. Every tenth
-  attempt is logged as an error. Batches of 10, so buffered messages do not wait past the 30 s ack wait behind a slow
-  one.
-- **Broken events are dropped** (`term`): no JSON, an unknown tenant, an id that is no UUID. They are logged as
+  most 1 min), without a limit: dropping the event would leave the item in the wrong status for good.
+- **Broken events are dropped** (`term`): no JSON, an unknown tenant or outcome, an id that is no UUID. They are logged as
   errors and never block the events after them.
 - **NATS away.** The service starts and serves its API without NATS (the connection opens in the background); the
   client reconnects on its own, and the consumer is created as soon as NATS answers and the stream exists. Every
   30 s it checks that the durable consumer still exists and creates it again if it was deleted. Pulls expire after 10 s with idle heartbeats, so after an outage
   the consumer pulls again within about 15 s (measured on Docker Compose: 12 s after NATS was back). Events published
   meanwhile wait in the stream.
+- **Deploy this service before a producer of new events.** An event type the running version does not know is
+  acknowledged and skipped, and widening the subject filter does not bring back events published before. To recover,
+  delete the durable consumer: it is created again within 30 s and reads the whole stream (7 days) once more.
 - **A tenant added later** gets its events from the consumer's current position on: older events of that tenant
   in the stream are not replayed.
 - Tests: [`AuctionEventsConsumerTest`](src/test/java/si/fri/rso/auctions/catalog/events/AuctionEventsConsumerTest.java)
@@ -157,8 +167,8 @@ DRAFT ──── submit ────▶ PENDING_REVIEW ──approve──▶ 
 ```
 
 The auction transitions come from auction-service events ([Events from auction-service](#events-from-auction-service-nats)):
-today an auction scheduled (`AuctionScheduled` → `IN_AUCTION`); sold and not sold follow with bidding. The statuses
-and who sees an item:
+`AuctionScheduled` puts the item in auction, `AuctionEnded` sells it or gives it back. The statuses and who sees an
+item:
 
 | Status | Meaning | Seen by | Seller may change | Seller may delete |
 | --- | --- | --- | --- | --- |

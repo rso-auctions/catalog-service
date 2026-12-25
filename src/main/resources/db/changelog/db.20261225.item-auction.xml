@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        The item's latest auction (id in auction-service). An unsold item can be auctioned again, so the status alone
+        cannot tell a repeated event of the previous auction from the one of the current auction. Null for items
+        never auctioned, or put in auction before this column existed.
+    -->
+    <changeSet id="20261225-1" author="rso-auctions">
+        <addColumn tableName="items">
+            <column name="auction_id" type="uuid"/>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>

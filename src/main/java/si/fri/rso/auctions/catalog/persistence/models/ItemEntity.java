@@ -12,6 +12,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.UUID;
 import si.fri.rso.auctions.catalog.exceptions.InvalidItemTransitionException;
 import si.fri.rso.auctions.catalog.exceptions.ItemVersionConflictException;
 import si.fri.rso.auctions.catalog.persistence.models.common.BaseEntity;
@@ -66,6 +67,10 @@ public class ItemEntity extends BaseEntity {
 
   @Column(name = "reviewed_at")
   private Instant reviewedAt;
+
+  /** The item's latest auction in auction-service, or {@code null}; tells repeated events of an earlier one apart. */
+  @Column(name = "auction_id")
+  private UUID auctionId;
 
   /**
    * Moves the item to {@code target} if the life cycle allows it ({@link ItemState#canMoveTo}). Every status change
@@ -125,6 +130,18 @@ public class ItemEntity extends BaseEntity {
     moveTo(ItemState.REJECTED, expectedVersion);
     rejectionReason = reason;
     review(moderatorId, now);
+  }
+
+  /** An auction of the item was scheduled. */
+  public void putInAuction(UUID auctionId) {
+    moveTo(ItemState.IN_AUCTION);
+    this.auctionId = auctionId;
+  }
+
+  /** The item's auction is over: sold, or approved again so that the seller can auction it once more. */
+  public void endAuction(UUID auctionId, boolean sold) {
+    moveTo(sold ? ItemState.SOLD : ItemState.APPROVED);
+    this.auctionId = auctionId;
   }
 
   private void requireTransition(ItemState target) {
@@ -197,5 +214,9 @@ public class ItemEntity extends BaseEntity {
 
   public Instant getReviewedAt() {
     return reviewedAt;
+  }
+
+  public UUID getAuctionId() {
+    return auctionId;
   }
 }

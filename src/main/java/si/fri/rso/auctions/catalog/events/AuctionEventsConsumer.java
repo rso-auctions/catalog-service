@@ -32,7 +32,8 @@ import si.fri.rso.auctions.catalog.tenancy.UnknownTenantException;
  * acknowledged only after its change is committed, so a crash in between delivers it again; the handlers are
  * idempotent for that. An event that can never be handled (no JSON, unknown tenant) is terminated instead of being
  * delivered forever; one that failed for a passing reason (database down) is delivered again after a pause that grows
- * with each attempt, without a limit: dropping it would leave the item in the wrong status for good.
+ * with each attempt, without a limit: dropping it would leave the item in the wrong status for good. The events after
+ * it wait meanwhile, so they are always applied in the order in which they happened.
  */
 @ApplicationScoped
 public class AuctionEventsConsumer {
@@ -40,6 +41,10 @@ public class AuctionEventsConsumer {
   private static final Logger LOG = Logger.getLogger(AuctionEventsConsumer.class);
   static final String STREAM = "AUCTIONS";
   static final String AUCTION_SCHEDULED = "AuctionScheduled";
+  static final String AUCTION_ENDED = "AuctionEnded";
+
+  /** The event types that change the catalog; others (bids) are not even delivered. */
+  private static final List<String> TYPES = List.of(AUCTION_SCHEDULED, AUCTION_ENDED);
   /** JetStream's error code for a stream that does not exist. */
   private static final int STREAM_NOT_FOUND = 10059;
   /** JetStream's error code for a consumer that does not exist. */
@@ -76,7 +81,9 @@ public class AuctionEventsConsumer {
 
   /** Subjects of the events this copy handles: only its own tenants. */
   List<String> subjects() {
-    return tenants.ids().stream().map(tenant -> "auction." + tenant + "." + AUCTION_SCHEDULED).toList();
+    return tenants.ids().stream()
+        .flatMap(tenant -> TYPES.stream().map(type -> "auction." + tenant + "." + type))
+        .toList();
   }
 
   void onStart(@Observes StartupEvent event) {
@@ -149,8 +156,12 @@ public class AuctionEventsConsumer {
                 .ackWait(Duration.ofSeconds(30))
                 // No limit: an event that keeps failing for a passing reason is retried until it succeeds.
                 .maxDeliver(-1)
+                // Strictly in order, over all replicas: the next event is delivered only after this one is
+                // acknowledged, also while a failed one waits for its next attempt. Otherwise the end of an auction
+                // could overtake its start, or the next auction's start the end of the previous one.
+                .maxAckPending(1)
                 .build());
-    // Small batches, so buffered messages are not left waiting past ackWait behind a slow one. Pulls expire after
+    // Pulls expire after
     // 10 s with idle heartbeats: after NATS was away the client notices the missing heartbeats and pulls again
     // within about 15 s (the default of 30 s took about 40 s).
     return context.consume(ConsumeOptions.builder().batchSize(10).expiresIn(10_000).build(), this::handle);
@@ -168,12 +179,18 @@ public class AuctionEventsConsumer {
       if (!tenants.isKnown(tenant)) {
         throw new MalformedEventException("tenant " + tenant + " is not served here");
       }
-      if (AUCTION_SCHEDULED.equals(parts[2])) {
+      if (TYPES.contains(parts[2])) {
         JsonNode event = parse(message.getData());
         if (!tenant.equals(event.path("tenantId").asText())) {
           throw new MalformedEventException("tenantId of the payload does not match the subject");
         }
-        items.auctionScheduled(tenant, uuid(event, "itemId"), uuid(event, "auctionId"));
+        UUID itemId = uuid(event, "itemId");
+        UUID auctionId = uuid(event, "auctionId");
+        if (AUCTION_SCHEDULED.equals(parts[2])) {
+          items.auctionScheduled(tenant, itemId, auctionId);
+        } else {
+          items.auctionEnded(tenant, itemId, auctionId, sold(event));
+        }
       }
       message.ack();
     } catch (MalformedEventException | UnknownTenantException e) {
@@ -200,6 +217,16 @@ public class AuctionEventsConsumer {
     } catch (IOException e) {
       throw new MalformedEventException("payload is no JSON");
     }
+  }
+
+  /** Whether the auction sold the item; an outcome not known here must not silently count as "not sold". */
+  private static boolean sold(JsonNode event) {
+    String outcome = event.path("outcome").asText();
+    return switch (outcome) {
+      case "SOLD" -> true;
+      case "RESERVE_NOT_MET", "NO_BIDS" -> false;
+      default -> throw new MalformedEventException("unknown outcome " + outcome);
+    };
   }
 
   private static UUID uuid(JsonNode event, String field) {

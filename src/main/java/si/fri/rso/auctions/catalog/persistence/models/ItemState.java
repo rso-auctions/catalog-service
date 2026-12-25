@@ -23,7 +23,7 @@ public enum ItemState {
    * └── edit ── REJECTED ◀── reject                     └─────── not sold ───────┘
    * </pre>
    *
-   * The auction transitions (an auction scheduled, sold, not sold) will come from auction-service events.
+   * The auction transitions (an auction scheduled, sold, not sold) come from auction-service's events.
    */
   public boolean canMoveTo(ItemState target) {
     return switch (this) {

@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import org.eclipse.microprofile.config.ConfigProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -133,6 +134,80 @@ class AuctionEventsConsumerTest {
     assertEquals("APPROVED", status("avto", item));
   }
 
+  @Test
+  void soldItemIsSoldAndStaysSold() throws Exception {
+    UUID item = ItemRows.insert(dataSource, "avto", "seller-1", "Golf", "APPROVED", null);
+    UUID auction = UUID.randomUUID();
+
+    publish("auction.avto.AuctionScheduled", scheduled("avto", item, auction));
+    publish("auction.avto.AuctionEnded", ended("avto", item, auction, "SOLD"));
+
+    assertEquals("SOLD", awaitStatus("avto", item, "SOLD"));
+    publish("auction.avto.AuctionEnded", ended("avto", item, auction, "SOLD"));
+    publish("auction.avto.AuctionScheduled", scheduled("avto", item, auction));
+    awaitMarker();
+    assertEquals("SOLD", status("avto", item));
+  }
+
+  @Test
+  void unsoldItemCanBeAuctionedAgainAndLateRepeatsDoNotTouchTheNewAuction() throws Exception {
+    UUID item = ItemRows.insert(dataSource, "avto", "seller-1", "Golf", "APPROVED", null);
+    UUID first = UUID.randomUUID();
+    publish("auction.avto.AuctionScheduled", scheduled("avto", item, first));
+    awaitStatus("avto", item, "IN_AUCTION");
+    publish("auction.avto.AuctionEnded", ended("avto", item, first, "RESERVE_NOT_MET"));
+    assertEquals("APPROVED", awaitStatus("avto", item, "APPROVED"));
+
+    publish("auction.avto.AuctionScheduled", scheduled("avto", item, first));
+    awaitMarker();
+    assertEquals("APPROVED", status("avto", item), "the first auction's start delivered again");
+
+    publish("auction.avto.AuctionScheduled", scheduled("avto", item, UUID.randomUUID()));
+    awaitStatus("avto", item, "IN_AUCTION");
+    publish("auction.avto.AuctionEnded", ended("avto", item, first, "RESERVE_NOT_MET"));
+    awaitMarker();
+    assertEquals("IN_AUCTION", status("avto", item), "the first auction's end delivered again");
+  }
+
+  @Test
+  void endsAnAuctionFromBeforeTheItemRememberedIt() throws Exception {
+    UUID item = ItemRows.insert(dataSource, "avto", "seller-1", "Golf", "IN_AUCTION", null);
+
+    publish("auction.avto.AuctionEnded", ended("avto", item, UUID.randomUUID(), "NO_BIDS"));
+
+    assertEquals("APPROVED", awaitStatus("avto", item, "APPROVED"));
+  }
+
+  @Test
+  void anUnknownOutcomeIsDroppedNotTakenForUnsold() throws Exception {
+    UUID item = ItemRows.insert(dataSource, "avto", "seller-1", "Golf", "IN_AUCTION", null);
+
+    publish("auction.avto.AuctionEnded", ended("avto", item, UUID.randomUUID(), "SOMETHING_NEW"));
+    awaitMarker();
+
+    assertEquals("IN_AUCTION", status("avto", item));
+  }
+
+  /** The order of events is JetStream's: a failed event waiting for its next attempt holds back the ones after it. */
+  @Test
+  void eventsAreDeliveredOneAtATime() throws Exception {
+    awaitMarker();
+    assertEquals(
+        1,
+        nats.get()
+            .getStreamContext("AUCTIONS")
+            .getConsumerInfo(ConfigProvider.getConfig().getValue("rso.events.consumer-name", String.class))
+            .getConsumerConfiguration()
+            .getMaxAckPending());
+  }
+
+  /** An event of another item, handled after all earlier ones: they are done by now. */
+  private void awaitMarker() throws Exception {
+    UUID marker = ItemRows.insert(dataSource, "avto", "seller-1", "Polo", "APPROVED", null);
+    publish("auction.avto.AuctionScheduled", scheduled("avto", marker));
+    assertEquals("IN_AUCTION", awaitStatus("avto", marker, "IN_AUCTION"));
+  }
+
   private void publish(String subject, String payload) throws Exception {
     JetStream js = nats.get().jetStream();
     Headers headers = new Headers().add("Nats-Msg-Id", UUID.randomUUID().toString());
@@ -145,11 +220,20 @@ class AuctionEventsConsumerTest {
   }
 
   private static String scheduled(String tenant, UUID item) {
+    return scheduled(tenant, item, UUID.randomUUID());
+  }
+
+  private static String ended(String tenant, UUID item, UUID auction, String outcome) {
+    return "{\"auctionId\":\"%s\",\"tenantId\":\"%s\",\"itemId\":\"%s\",\"outcome\":\"%s\"}"
+        .formatted(auction, tenant, item, outcome);
+  }
+
+  private static String scheduled(String tenant, UUID item, UUID auction) {
     return """
         {"auctionId":"%s","tenantId":"%s","itemId":"%s","sellerId":"seller-1","title":"Golf",
          "startingPrice":100.00,"currency":"EUR","startsAt":"2027-01-01T10:00:00Z","endsAt":"2027-01-02T10:00:00Z"}
         """
-        .formatted(UUID.randomUUID(), tenant, item);
+        .formatted(auction, tenant, item);
   }
 
   private String awaitStatus(String tenant, UUID item, String expected) throws Exception {
