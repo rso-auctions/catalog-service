@@ -209,6 +209,14 @@ jobs:
             fi
             exit 1
           fi
+          # values-prod.yaml names this Secret, so the pods do not start without it.
+          for namespace in "$K8S_NAMESPACE" "$PREMIUM_NAMESPACE"; do
+            kubectl get secret catalog-db -n "$namespace" > /dev/null 2>&1 || continue
+            if ! kubectl get secret photos-storage -n "$namespace" > /dev/null; then
+              echo "::error title=Missing photo storage::Secret photos-storage not found in namespace $namespace. See terraform/README.md in the platform repository."
+              exit 1
+            fi
+          done
 
       # Rolls back to the previous release if the new pods do not become ready in time. A rollout is two pods one
       # after the other, each at most ~150 s of startup probe plus the image pull, so 6 minutes is plenty.
