@@ -8,8 +8,8 @@ photos and listing moderation. Other services reach it via REST and GraphQL (fro
 and NATS JetStream events.
 
 > Status: items, moderation, the public catalog (GraphQL), gRPC for auction-service and the events of auctions work.
-> Photos are stored and served; the function that makes their sizes (thumbnail-function) runs in Docker Compose and is
-> not in Azure yet.
+> Photos are stored and served; the function that makes their sizes (thumbnail-function) runs in Azure and in Docker
+> Compose.
 
 ## Tech stack
 
@@ -452,8 +452,8 @@ The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yam
 `image.tag` is required, so a deployment never falls back to an unknown image.
 
 The database password is not part of the chart: it comes from an existing Secret (`catalog-db`, key `password`). So does
-the connection string of the storage account for [photos](#photos) (`photosSecret`; without it the service runs without
-photos).
+the connection string of the storage account for [photos](#photos) (`photosSecret`; without a name there the service runs
+without photos). On AKS it is the Secret `photos-storage`, created from the Terraform output of `platform`.
 The database itself (the `catalog-db` service and Secret) is deployed from the
 [`platform`](https://github.com/rso-auctions/platform) repository.
 
