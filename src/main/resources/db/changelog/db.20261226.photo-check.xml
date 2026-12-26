@@ -5,13 +5,15 @@
                    https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
 
     <!--
-        Outcome of the automatic check of the photo (CLEAR, FLAGGED, NOT_CHECKED), null while there is none, and what
-        was found, separated by commas.
+        Outcome of the automatic check of the photo (CLEAR, FLAGGED, NOT_CHECKED), null while there is none, what was
+        found, separated by commas, and which photo it is about: a version of the service that does not know these
+        columns can replace the photo without clearing them.
     -->
     <changeSet id="20261226-2" author="rso-auctions">
         <addColumn tableName="items">
             <column name="photo_check" type="varchar(16)"/>
             <column name="photo_concerns" type="varchar(64)"/>
+            <column name="checked_photo_id" type="uuid"/>
         </addColumn>
     </changeSet>
 </databaseChangeLog>

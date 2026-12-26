@@ -65,6 +65,10 @@ public class ItemEntity extends BaseEntity {
   @Column(name = "photo_concerns", length = 64)
   private String photoConcerns;
 
+  /** The photo the outcome is about; for any other photo it does not count. */
+  @Column(name = "checked_photo_id")
+  private UUID checkedPhotoId;
+
   /** Why the moderator rejected the item; cleared when it is submitted again. */
   @Size(max = 1000)
   @Column(name = "rejection_reason", length = 1000)
@@ -128,6 +132,10 @@ public class ItemEntity extends BaseEntity {
     moveTo(ItemState.PENDING_REVIEW, expectedVersion);
     submittedAt = now;
     rejectionReason = null;
+    if (photoCheck == PhotoCheckResult.NOT_CHECKED) {
+      // Submitting again is another chance for a check that failed.
+      photoCheck = null;
+    }
   }
 
   /** Takes the item out of the moderation queue, back to a draft the seller can edit. */
@@ -210,24 +218,26 @@ public class ItemEntity extends BaseEntity {
     return photoId;
   }
 
-  /** The outcome of the check belonged to the previous photo. */
   public void setPhotoId(UUID photoId) {
     this.photoId = photoId;
-    photoCheck = null;
-    photoConcerns = null;
   }
 
+  /** Outcome of the check of the current photo; null until there is one. */
   public PhotoCheckResult getPhotoCheck() {
-    return photoCheck;
+    return isCurrentPhotoChecked() ? photoCheck : null;
   }
 
   public String getPhotoConcerns() {
-    return photoConcerns;
+    return isCurrentPhotoChecked() ? photoConcerns : null;
   }
 
-  /** Whether a check of the photo makes sense: there is one, and no earlier check said what is in it. */
+  private boolean isCurrentPhotoChecked() {
+    return photoId != null && photoId.equals(checkedPhotoId);
+  }
+
+  /** Whether the photo has to be checked: there is one, and no earlier check said what is in it. */
   public boolean needsPhotoCheck() {
-    return photoId != null && (photoCheck == null || photoCheck == PhotoCheckResult.NOT_CHECKED);
+    return photoId != null && getPhotoCheck() == null;
   }
 
   public String getRejectionReason() {

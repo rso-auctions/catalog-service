@@ -60,8 +60,9 @@ public class ContentSafetyClient {
    */
   @Retry(maxRetries = 2, delay = 1000, jitter = 300, retryOn = ContentSafetyException.Temporary.class)
   public Set<PhotoConcern> concerns(byte[] photo) {
-    List<ContentSafetyApi.CategoryAnalysis> found = analyze(photo).categoriesAnalysis();
-    if (found == null || found.isEmpty()) {
+    ContentSafetyApi.ImageAnalysis answer = analyze(photo);
+    List<ContentSafetyApi.CategoryAnalysis> found = answer == null ? null : answer.categoriesAnalysis();
+    if (found == null || found.isEmpty() || found.contains(null)) {
       // Not the same as an answer that says 0 for every category.
       throw new ContentSafetyException("Content Safety answered without categories", null);
     }

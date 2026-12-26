@@ -41,16 +41,26 @@ public class ItemRepository implements PanacheRepositoryBase<ItemEntity, UUID> {
 
   /**
    * Stores the outcome of the check, if the item still waits for review with this photo. Leaves the item's version as
-   * it is: the moderator who already has the item on screen can still decide about it.
+   * it is: the moderator who already has the item on screen can still decide about it. A failed check does not replace
+   * what another one found (two run at once if the item is withdrawn and submitted again meanwhile).
+   *
+   * @return whether it was stored
    */
-  public void savePhotoCheck(UUID itemId, UUID photoId, PhotoCheckResult result, Set<PhotoConcern> concerns) {
+  public boolean savePhotoCheck(UUID itemId, UUID photoId, PhotoCheckResult result, Set<PhotoConcern> concerns) {
     String names = concerns.stream().sorted().map(Enum::name).collect(Collectors.joining(","));
-    update(
-        "photoCheck = ?1, photoConcerns = ?2 where id = ?3 and photoId = ?4 and status = ?5",
-        result,
-        names.isEmpty() ? null : names,
-        itemId,
-        photoId,
-        ItemState.PENDING_REVIEW);
+    String unlessFound =
+        result == PhotoCheckResult.NOT_CHECKED
+            ? " and (photoCheck is null or checkedPhotoId is null or checkedPhotoId <> photoId)"
+            : "";
+    int updated =
+        update(
+            "photoCheck = ?1, photoConcerns = ?2, checkedPhotoId = ?4 where id = ?3 and photoId = ?4 and status = ?5"
+                + unlessFound,
+            result,
+            names.isEmpty() ? null : names,
+            itemId,
+            photoId,
+            ItemState.PENDING_REVIEW);
+    return updated > 0;
   }
 }

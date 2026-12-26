@@ -81,27 +81,31 @@ public class PhotoChecker {
 
   private void check(PhotoKey key) throws InterruptedException {
     Optional<Set<PhotoConcern>> concerns = Optional.empty();
-    if (contentSafety.isConfigured()) {
-      try {
+    try {
+      if (contentSafety.isConfigured()) {
         concerns = concerns(key);
         if (concerns.isEmpty()) {
-          LOG.warnf("Photo %s is not checked: its sizes were not made in %s", key.photoId(), wait);
+          LOG.warnf("Photo %s is not checked: its sizes were not in storage within %s", key.photoId(), wait);
         }
-      } catch (ContentSafetyException e) {
-        LOG.warnf(e, "Photo %s is not checked", key.photoId());
       }
+    } catch (RuntimeException e) {
+      // Whatever went wrong, the moderator should know that nobody looked at the photo.
+      LOG.warnf(e, "Photo %s is not checked", key.photoId());
     }
     PhotoCheckResult result =
         concerns
             .map(found -> found.isEmpty() ? PhotoCheckResult.CLEAR : PhotoCheckResult.FLAGGED)
             .orElse(PhotoCheckResult.NOT_CHECKED);
     Set<PhotoConcern> found = concerns.orElse(Set.of());
-    tenantScope.run(
-        key.tenantId(),
-        () ->
-            QuarkusTransaction.requiringNew()
-                .run(() -> itemRepository.savePhotoCheck(key.itemId(), key.photoId(), result, found)));
-    metrics.counter("catalog.photo.checks", "result", result.name()).increment();
+    boolean stored =
+        tenantScope.call(
+            key.tenantId(),
+            () ->
+                QuarkusTransaction.requiringNew()
+                    .call(() -> itemRepository.savePhotoCheck(key.itemId(), key.photoId(), result, found)));
+    if (stored) {
+      metrics.counter("catalog.photo.checks", "result", result.name()).increment();
+    }
   }
 
   /**

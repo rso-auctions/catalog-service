@@ -15,7 +15,10 @@ import si.fri.rso.auctions.catalog.persistence.models.ItemEntity;
 @ApplicationScoped
 public class PhotoChecks {
 
-  /** Longer than any check takes. An outcome that is not there by then was lost, e.g. with a pod that stopped. */
+  /**
+   * Longer than a check takes. An outcome that is not there by then was probably lost, e.g. with a pod that stopped; if
+   * it only waited in a long queue, it still replaces "not checked" when it comes.
+   */
   private static final Duration LONGEST = Duration.ofMinutes(3);
 
   @Named("photoCheck")

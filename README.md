@@ -326,7 +326,9 @@ shows the answer to the moderator. It is only a hint: nothing is approved or rej
   stays `NOT_CHECKED` until it is submitted again. Submitting and reviewing work the same all the time.
 - **At most two checks at a time in one pod**, because of memory and the free tier's 5 requests per second.
 - **The outcome does not change the item's version**, so a decision made on the item as it was before the outcome came
-  is still accepted. It is stored only if the item still waits for review with the same photo.
+  is still accepted. It is stored only if the item still waits for review with the same photo, together with the
+  photo's id (`checked_photo_id`), so it never counts for another photo.
+- **Photos under 50 pixels on a side** are refused by Content Safety, so they stay `NOT_CHECKED`.
 
 Tests: `PhotoCheckTest`, with a small HTTP server in place of Content Safety.
 

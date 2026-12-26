@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import si.fri.rso.auctions.catalog.security.Roles;
 import si.fri.rso.auctions.catalog.support.ItemRows;
 import si.fri.rso.auctions.catalog.support.TestTokens;
+import si.fri.rso.auctions.catalog.tenancy.TenantRegistry;
 import si.fri.rso.auctions.catalog.tenancy.TenantRequestFilter;
 
 /**
@@ -103,6 +104,7 @@ class PhotoCheckTest {
               found(exchange, 0, 0);
             }
           }
+          case "empty answer" -> exchange.sendResponseHeaders(200, -1);
           default -> exchange.sendResponseHeaders(500, -1);
         }
       }
@@ -228,6 +230,47 @@ class PhotoCheckTest {
   void anItemWaitsForReviewAlsoWithoutAnAnswer() throws Exception {
     submitted("broken");
     assertChecked("NOT_CHECKED");
+  }
+
+  @Test
+  void anAnswerWithoutContentIsNoAnswer() throws Exception {
+    submitted("empty answer");
+    assertChecked("NOT_CHECKED");
+  }
+
+  /** During a rollout an older version, which does not know the outcome, may replace the photo. */
+  @Test
+  void anOutcomeOfAnotherPhotoDoesNotCount() throws Exception {
+    UUID photoId = UUID.randomUUID();
+    UUID itemId = ItemRows.insert(dataSource, "avto", "seller-1", "Golf", "DRAFT", photoId);
+    try (var connection = dataSource.getConnection();
+        var statement =
+            connection.prepareStatement(
+                "update "
+                    + TenantRegistry.schemaFor("avto")
+                    + ".items set photo_check = 'CLEAR', checked_photo_id = ? where id = ?")) {
+      statement.setObject(1, UUID.randomUUID());
+      statement.setObject(2, itemId);
+      statement.executeUpdate();
+    }
+    submit(itemId, 0);
+    assertEquals("IN_PROGRESS", queue().getString("[0].photoCheck.status"));
+    makeLargeSize(itemId, photoId, "violent");
+    assertChecked("FLAGGED", "VIOLENCE");
+  }
+
+  @Test
+  void submittingAgainRepeatsAFailedCheck() throws Exception {
+    UUID photoId = UUID.randomUUID();
+    UUID itemId = ItemRows.insert(dataSource, "avto", "seller-1", "Golf", "DRAFT", photoId);
+    makeLargeSize(itemId, photoId, "empty answer");
+    submit(itemId, 0);
+    assertChecked("NOT_CHECKED");
+
+    seller().body(Map.of("version", 1)).post("/api/v1/items/" + itemId + "/withdraw").then().statusCode(200);
+    makeLargeSize(itemId, photoId, "harmless");
+    submit(itemId, 2);
+    assertChecked("CLEAR");
   }
 
   @Test
