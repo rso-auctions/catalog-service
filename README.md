@@ -8,7 +8,8 @@ photos and listing moderation. Other services reach it via REST and GraphQL (fro
 and NATS JetStream events.
 
 > Status: items, moderation, the public catalog (GraphQL), gRPC for auction-service and the events of auctions work.
-> Photos are stored and served; the function that makes their sizes comes next.
+> Photos are stored and served; the function that makes their sizes (thumbnail-function) runs in Docker Compose and is
+> not in Azure yet.
 
 ## Tech stack
 
@@ -388,8 +389,8 @@ policy engine, see the platform repository).
 
 **Where Keycloak is:** `QUARKUS_OIDC_AUTH_SERVER_URL`, the realm URL as the pod reaches it
 (`http://keycloak:8080/auth/realms/rso-auctions` in the cluster, Helm `config.oidc.authServerUrl`). Keycloak tells the
-service the issuer its tokens carry. As long as Keycloak has no fixed public address (kind, and AKS until the
-domain), it tells its in-cluster URL instead of the gateway address the browser used, so the expected issuer is set
+service the issuer its tokens carry. On AKS that is its fixed public address (`hostname`), and
+`config.oidc.issuer` stays empty. On kind it has none and tells its in-cluster URL instead of the gateway address the browser used, so the expected issuer is set
 explicitly (`config.oidc.issuer`, env `QUARKUS_OIDC_TOKEN_ISSUER`; `values-dev.yaml` sets the kind gateway's).
 
 If Keycloak cannot be reached at startup, the service starts anyway: anonymous requests work, every request with a
