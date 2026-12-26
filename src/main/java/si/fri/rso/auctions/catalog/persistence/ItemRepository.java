@@ -4,9 +4,13 @@ import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import si.fri.rso.auctions.catalog.lib.dto.PhotoConcern;
 import si.fri.rso.auctions.catalog.persistence.models.ItemEntity;
 import si.fri.rso.auctions.catalog.persistence.models.ItemState;
+import si.fri.rso.auctions.catalog.persistence.models.PhotoCheckResult;
 
 /** Repository for {@link ItemEntity}. */
 @ApplicationScoped
@@ -33,5 +37,20 @@ public class ItemRepository implements PanacheRepositoryBase<ItemEntity, UUID> {
             "from ItemEntity i join fetch i.category where i.sellerId = ?1 order by i.updatedAt desc, i.id",
             sellerId)
         .list();
+  }
+
+  /**
+   * Stores the outcome of the check, if the item still waits for review with this photo. Leaves the item's version as
+   * it is: the moderator who already has the item on screen can still decide about it.
+   */
+  public void savePhotoCheck(UUID itemId, UUID photoId, PhotoCheckResult result, Set<PhotoConcern> concerns) {
+    String names = concerns.stream().sorted().map(Enum::name).collect(Collectors.joining(","));
+    update(
+        "photoCheck = ?1, photoConcerns = ?2 where id = ?3 and photoId = ?4 and status = ?5",
+        result,
+        names.isEmpty() ? null : names,
+        itemId,
+        photoId,
+        ItemState.PENDING_REVIEW);
   }
 }

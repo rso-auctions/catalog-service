@@ -21,6 +21,7 @@ import si.fri.rso.auctions.catalog.persistence.ItemRepository;
 import si.fri.rso.auctions.catalog.persistence.models.CategoryEntity;
 import si.fri.rso.auctions.catalog.persistence.models.ItemEntity;
 import si.fri.rso.auctions.catalog.persistence.models.ItemState;
+import si.fri.rso.auctions.catalog.photocheck.PhotoSubmitted;
 import si.fri.rso.auctions.catalog.security.CurrentUser;
 import si.fri.rso.auctions.catalog.security.Roles;
 import si.fri.rso.auctions.catalog.photos.PhotoKey;
@@ -43,6 +44,7 @@ public class ItemServiceImpl implements ItemService {
   private final CurrentUser currentUser;
   private final TenantContext tenantContext;
   private final Event<PhotoRemoved> photoRemovedEvent;
+  private final Event<PhotoSubmitted> photoSubmittedEvent;
 
   public ItemServiceImpl(
       ItemRepository itemRepository,
@@ -50,13 +52,15 @@ public class ItemServiceImpl implements ItemService {
       ItemMapper itemMapper,
       CurrentUser currentUser,
       TenantContext tenantContext,
-      Event<PhotoRemoved> photoRemovedEvent) {
+      Event<PhotoRemoved> photoRemovedEvent,
+      Event<PhotoSubmitted> photoSubmittedEvent) {
     this.itemRepository = itemRepository;
     this.categoryRepository = categoryRepository;
     this.itemMapper = itemMapper;
     this.currentUser = currentUser;
     this.tenantContext = tenantContext;
     this.photoRemovedEvent = photoRemovedEvent;
+    this.photoSubmittedEvent = photoSubmittedEvent;
   }
 
   @Override
@@ -115,6 +119,9 @@ public class ItemServiceImpl implements ItemService {
     ItemEntity item = ownItem(itemId);
     item.submit(request.version(), Instant.now());
     itemRepository.flush();
+    if (item.needsPhotoCheck()) {
+      photoSubmittedEvent.fire(new PhotoSubmitted(photoKey(item)));
+    }
     return itemMapper.toDto(item);
   }
 
@@ -139,9 +146,12 @@ public class ItemServiceImpl implements ItemService {
   /** Has the item's photo, if any, deleted when this transaction commits. */
   private void photoRemoved(ItemEntity item) {
     if (item.getPhotoId() != null) {
-      String tenantId = tenantContext.getTenantId().orElseThrow();
-      photoRemovedEvent.fire(new PhotoRemoved(new PhotoKey(tenantId, item.getId(), item.getPhotoId())));
+      photoRemovedEvent.fire(new PhotoRemoved(photoKey(item)));
     }
+  }
+
+  private PhotoKey photoKey(ItemEntity item) {
+    return new PhotoKey(tenantContext.getTenantId().orElseThrow(), item.getId(), item.getPhotoId());
   }
 
   /** A rejected item that the seller corrects goes back to draft and has to be submitted again. */

@@ -60,6 +60,20 @@ spec:
                   name: {{ .Values.photosSecret.name }}
                   key: {{ .Values.photosSecret.connectionStringKey }}
             {{- end }}
+            {{- if .Values.photoCheckSecret.name }}
+            - name: RSO_PHOTO_CHECK_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.photoCheckSecret.name }}
+                  key: {{ .Values.photoCheckSecret.endpointKey }}
+                  optional: true
+            - name: RSO_PHOTO_CHECK_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.photoCheckSecret.name }}
+                  key: {{ .Values.photoCheckSecret.keyKey }}
+                  optional: true
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

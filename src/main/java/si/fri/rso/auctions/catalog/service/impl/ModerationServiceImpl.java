@@ -39,7 +39,7 @@ public class ModerationServiceImpl implements ModerationService {
   @Override
   public List<Item> listPending() {
     // Without the moderator's own items, which another moderator has to review.
-    return itemMapper.toDtos(itemRepository.listPendingReviewExceptSeller(currentUser.requireId()));
+    return itemMapper.toQueue(itemRepository.listPendingReviewExceptSeller(currentUser.requireId()));
   }
 
   @Override

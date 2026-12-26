@@ -110,6 +110,15 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-oidc</artifactId>
         </dependency>
+        <!-- Azure AI Content Safety: automatic check of photos, over REST with retries. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-rest-client-jackson</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-fault-tolerance</artifactId>
+        </dependency>
         <!-- Shared .proto files; quarkus-grpc generates the stubs from them (scan-for-proto). -->
         <dependency>
             <groupId>si.fri.rso.auctions</groupId>

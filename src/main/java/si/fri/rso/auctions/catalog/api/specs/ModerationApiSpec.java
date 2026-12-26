@@ -44,7 +44,7 @@ public interface ModerationApiSpec {
       summary = "List items waiting for review",
       description =
           "Items in PENDING_REVIEW, longest waiting first, without the moderator's own (another moderator reviews"
-              + " those). Role moderator.")
+              + " those). With a hint from the automatic check of the photo (photoCheck). Role moderator.")
   @TenantApiResponses
   @APIResponse(
       responseCode = "200",

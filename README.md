@@ -9,7 +9,7 @@ and NATS JetStream events.
 
 > Status: items, moderation, the public catalog (GraphQL), gRPC for auction-service and the events of auctions work.
 > Photos are stored and served; the function that makes their sizes (thumbnail-function) runs in Azure and in Docker
-> Compose.
+> Compose. Photos of submitted items are checked by Azure AI Content Safety, as a hint for the moderator.
 
 ## Tech stack
 
@@ -110,7 +110,8 @@ Other events of the stream (every bid) are not delivered to this service at all.
 `GET /catalog/q/metrics` answers in the Prometheus format, only inside the cluster (the gateway blocks `/q/` paths).
 Besides what Quarkus measures itself (HTTP requests, gRPC calls, JVM, connection pool), `catalog_auction_events_total`
 counts the events from auction-service by `type` and `result`: `handled`, `retried` (failed, delivered again) and
-`dropped` (malformed). Dashboards and the setup are in
+`dropped` (malformed), and `catalog_photo_checks_total` the [photo checks](#photo-check) by `result` (`CLEAR`, `FLAGGED`,
+`NOT_CHECKED`). Dashboards and the setup are in
 [`platform`](https://github.com/rso-auctions/platform#monitoring).
 
 ## Logging
@@ -300,6 +301,35 @@ emulator of Blob Storage (Testcontainers), `PhotoStorageDownTest` and `PhotoStor
 connection and never answers). In dev mode the service uses Azurite on
 `localhost:10000`, which Docker Compose in `platform` runs.
 
+## Photo check
+
+When an item with a photo is submitted, the service asks
+[Azure AI Content Safety](https://learn.microsoft.com/azure/ai-services/content-safety/overview) what is in the photo and
+shows the answer to the moderator. It is only a hint: nothing is approved or rejected because of it.
+
+1. After the transaction of the submission commits, a virtual thread takes the 1600 px version (small enough for the API,
+   and without the place where the photo was taken). It waits up to a minute for the function to make it.
+2. `POST {endpoint}/contentsafety/image:analyze` returns a severity (0, 2, 4, 6) for hate, self-harm, sexual content and
+   violence. Those from `rso.photo-check.min-severity` up are stored with the item.
+3. The moderation queue returns them as `photoCheck`: `{"status", "concerns"}`. Other endpoints leave it `null`, so the
+   seller does not see it.
+
+| `status` | When |
+| --- | --- |
+| `IN_PROGRESS` | no outcome yet, less than 3 minutes after the submission |
+| `CLEAR` | nothing found |
+| `FLAGGED` | something found, listed in `concerns`: `HATE`, `SELF_HARM`, `SEXUAL`, `VIOLENCE`, `OTHER` |
+| `NOT_CHECKED` | no key set, no answer, no photo versions, or the pod stopped during the check |
+
+- **Failures.** One try takes at most 5 s to connect and 5 s to answer. No answer, `429` and `5xx` are tried twice
+  more, about a second apart; other answers (e.g. a wrong key) are not. After that a warning is logged and the item
+  stays `NOT_CHECKED` until it is submitted again. Submitting and reviewing work the same all the time.
+- **At most two checks at a time in one pod**, because of memory and the free tier's 5 requests per second.
+- **The outcome does not change the item's version**, so a decision made on the item as it was before the outcome came
+  is still accepted. It is stored only if the item still waits for review with the same photo.
+
+Tests: `PhotoCheckTest`, with a small HTTP server in place of Content Safety.
+
 ## Moderation
 
 Moderators (realm role `moderator`) review the submitted items of their tenant:
@@ -454,6 +484,8 @@ The Helm chart is in [`helm/catalog-service`](helm/catalog-service). `values.yam
 The database password is not part of the chart: it comes from an existing Secret (`catalog-db`, key `password`). So does
 the connection string of the storage account for [photos](#photos) (`photosSecret`; without a name there the service runs
 without photos). On AKS it is the Secret `photos-storage`, created from the Terraform output of `platform`.
+Address and key of Content Safety for the [photo check](#photo-check) come from `photoCheckSecret` (on AKS
+`content-safety`); the pods also start if that Secret does not exist.
 The database itself (the `catalog-db` service and Secret) is deployed from the
 [`platform`](https://github.com/rso-auctions/platform) repository.
 
@@ -533,6 +565,10 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `rso.photos.connection-string` | Storage account for photos, from a Kubernetes Secret in the cluster, env `RSO_PHOTOS_CONNECTION_STRING` | none in prod, photos answer `503` without it (Azurite on `localhost:10000` in dev) | runtime |
 | `rso.photos.originals-container`, `rso.photos.versions-container` | Containers for uploads and for the function's output | `photos`, `photo-versions` | runtime |
 | `rso.photos.max-size-bytes` | Biggest accepted photo | `5242880` (5 MB) | runtime |
+| `rso.photo-check.endpoint`, `rso.photo-check.key` | Azure AI Content Safety, from a Kubernetes Secret in the cluster, env `RSO_PHOTO_CHECK_ENDPOINT`, `RSO_PHOTO_CHECK_KEY` | none; photos are not checked without them | runtime |
+| `rso.photo-check.min-severity` | A category counts from this severity up | `2` | runtime |
+| `rso.photo-check.timeout-ms` | For connecting and for the answer, each try | `5000` | runtime |
+| `rso.photo-check.wait`, `rso.photo-check.pause` | How long to wait for the photo's 1600 px version, and how often to look | `60s`, `2s` | runtime |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/catalog` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
 | `quarkus.grpc.server.port` | gRPC port | `9000` (random in tests) | runtime |
@@ -554,6 +590,7 @@ src/main/java/si/fri/rso/auctions/catalog
 ├── service        Business logic (interfaces + impl)
 ├── persistence    Entities and repositories
 ├── photos         Photos in Azure Blob Storage
+├── photocheck     Automatic check of photos with Azure AI Content Safety
 ├── mappers        Entity ↔ DTO mapping
 ├── events         NATS JetStream: the consumer of auction-service's events
 ├── exceptions     Domain exceptions and their HTTP mappers

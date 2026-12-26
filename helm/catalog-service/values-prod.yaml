@@ -21,3 +21,7 @@ resources:
 # Secret the pods do not start.
 photosSecret:
   name: photos-storage
+
+# Also by hand from the Terraform output. The pods start without it, photos are then not checked.
+photoCheckSecret:
+  name: content-safety

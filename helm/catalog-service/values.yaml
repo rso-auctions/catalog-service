@@ -54,6 +54,13 @@ photosSecret:
   name: ""
   connectionStringKey: connection-string
 
+# Address and key of Azure AI Content Safety, which checks photos of submitted items, from an existing Secret. If the
+# name is empty or the Secret does not exist, the pods run without the check.
+photoCheckSecret:
+  name: ""
+  endpointKey: endpoint
+  keyKey: key
+
 jvm:
   # Share of the container memory limit the heap may use (image default is 80). The rest is left for
   # metaspace, code cache, threads and Netty buffers.

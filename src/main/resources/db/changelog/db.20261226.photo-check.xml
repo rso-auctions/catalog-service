@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Outcome of the automatic check of the photo (CLEAR, FLAGGED, NOT_CHECKED), null while there is none, and what
+        was found, separated by commas.
+    -->
+    <changeSet id="20261226-2" author="rso-auctions">
+        <addColumn tableName="items">
+            <column name="photo_check" type="varchar(16)"/>
+            <column name="photo_concerns" type="varchar(64)"/>
+        </addColumn>
+    </changeSet>
+</databaseChangeLog>

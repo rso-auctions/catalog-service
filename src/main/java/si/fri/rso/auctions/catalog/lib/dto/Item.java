@@ -26,6 +26,8 @@ public record Item(
             examples = "/catalog/api/v1/items/3f1c2a9e-5b7d-4e8f-9a01-23456789abcd/photos/0f8fad5b-d9cb-469f-a165-70867728950e/thumbnail")
         String thumbnailUrl,
     @Schema(description = "Path of the photo in full view (1600 px); null without a photo") String photoUrl,
+    @Schema(description = "Outcome of the automatic check of the photo; only in the moderation queue, null without a photo")
+        PhotoCheck photoCheck,
     @Schema(description = "Why a moderator rejected the item; set only while it is rejected or edited after that")
         String rejectionReason,
     @Schema(description = "When the seller last submitted the item for review") Instant submittedAt,

@@ -13,12 +13,17 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.DynamicUpdate;
 import si.fri.rso.auctions.catalog.exceptions.InvalidItemTransitionException;
 import si.fri.rso.auctions.catalog.exceptions.ItemVersionConflictException;
 import si.fri.rso.auctions.catalog.persistence.models.common.BaseEntity;
 
-/** Item a seller lists in the catalog and may put up for auction once a moderator approves it. */
+/**
+ * Item a seller lists in the catalog and may put up for auction once a moderator approves it. Updates write only the
+ * columns that changed, so they never overwrite the outcome of the photo check, which arrives in the background.
+ */
 @Entity
+@DynamicUpdate
 @Table(name = "items")
 public class ItemEntity extends BaseEntity {
 
@@ -50,6 +55,15 @@ public class ItemEntity extends BaseEntity {
   /** The photo in Blob Storage; null without one. Every upload gets a new id, so its URLs never change content. */
   @Column(name = "photo_id")
   private UUID photoId;
+
+  /** Outcome of the automatic check of the photo; null until there is one. Written by the repository alone. */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "photo_check", length = 16)
+  private PhotoCheckResult photoCheck;
+
+  /** What the check found, separated by commas; null if nothing. */
+  @Column(name = "photo_concerns", length = 64)
+  private String photoConcerns;
 
   /** Why the moderator rejected the item; cleared when it is submitted again. */
   @Size(max = 1000)
@@ -196,8 +210,24 @@ public class ItemEntity extends BaseEntity {
     return photoId;
   }
 
+  /** The outcome of the check belonged to the previous photo. */
   public void setPhotoId(UUID photoId) {
     this.photoId = photoId;
+    photoCheck = null;
+    photoConcerns = null;
+  }
+
+  public PhotoCheckResult getPhotoCheck() {
+    return photoCheck;
+  }
+
+  public String getPhotoConcerns() {
+    return photoConcerns;
+  }
+
+  /** Whether a check of the photo makes sense: there is one, and no earlier check said what is in it. */
+  public boolean needsPhotoCheck() {
+    return photoId != null && (photoCheck == null || photoCheck == PhotoCheckResult.NOT_CHECKED);
   }
 
   public String getRejectionReason() {
