@@ -16,3 +16,8 @@ resources:
     memory: 320Mi
   limits:
     memory: 512Mi
+
+# Created by hand from the Terraform output (platform/terraform/README.md), in rso and in tenant-premium. Without this
+# Secret the pods do not start.
+photosSecret:
+  name: photos-storage
